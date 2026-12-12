@@ -2,7 +2,7 @@
 // Sempre tenta a versão mais nova primeiro; se a rede falhar (ou demorar mais de 4 s),
 // abre a última versão guardada. Não guarda nada do Google (planilha, fontes) nem o acesso.json.
 // Seus laudos não passam por aqui: eles ficam no navegador e na sua planilha.
-const CACHE = 'cronometro-laudos-v3';
+const CACHE = 'cronometro-laudos-v4';
 const ARQUIVOS = ['./', './index.html', './plantao.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 
 self.addEventListener('install', (e) => {

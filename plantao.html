@@ -453,7 +453,8 @@
   .shift-option .hour{ font-family:'IBM Plex Mono', monospace; font-size:20px; font-weight:700; color:var(--text); line-height:1.1; }
   .shift-option .desc{ flex:1 0 100%; font-size:11.5px; color:var(--muted); font-weight:500; letter-spacing:0; line-height:1.4; }
   .shift-option .base{ font-family:'IBM Plex Mono', monospace; font-size:14px; color:var(--accent); font-weight:700; text-align:right; white-space:nowrap; }
-  @media (max-height: 740px){
+  @media (max-height: 700px){ #startCancelBtn{ display:none; } } /* o × e o Voltar fecham; assim os 4 plantões e tudo cabem */
+  @media (max-height: 800px){
     #startModal .modal-sub{ display:none; }
     #startModal .extras-box{ padding:10px 12px; margin-bottom:10px; }
     #startModal .extra-check{ padding:3px 0; }
@@ -790,7 +791,8 @@
 <div class="modal-overlay" id="clearHistoryModal">
   <div class="modal-box">
     <div class="modal-title">Apagar todo o histórico?</div>
-    <div class="modal-sub">Isso remove os registros de todos os plantões anteriores. O plantão em andamento não é afetado. Logo depois dá para desfazer, e uma cópia fica guardada em Backup → Cópias de segurança.</div>
+    <div class="modal-sub">Isso remove os registros de todos os plantões anteriores. O plantão em andamento neste aparelho não é afetado. Logo depois dá para desfazer, e uma cópia fica guardada em Backup → Cópias de segurança.</div>
+    <div class="modal-hint online-del-note" hidden>Com o salvar online ligado, também sai da planilha e dos outros aparelhos (lá vai para a lixeira, de onde dá para recuperar).</div>
     <div class="modal-actions">
       <button class="btn-modal-cancel" id="clearHistoryCancel">Cancelar</button>
       <button class="btn-modal-confirm" id="clearHistoryConfirm">Apagar tudo</button>
@@ -802,6 +804,7 @@
   <div class="modal-box">
     <div class="modal-title" id="deleteShiftTitle">Apagar este plantão?</div>
     <div class="modal-sub">Isso remove os laudos desse plantão do histórico. Logo depois dá para desfazer, e uma cópia fica guardada em Backup → Cópias de segurança.</div>
+    <div class="modal-hint online-del-note" hidden>Com o salvar online ligado, também sai da planilha e dos outros aparelhos (lá vai para a lixeira, de onde dá para recuperar).</div>
     <div class="modal-actions">
       <button class="btn-modal-cancel" id="deleteShiftCancel">Cancelar</button>
       <button class="btn-modal-confirm" id="deleteShiftConfirm">Apagar plantão</button>
@@ -1349,11 +1352,44 @@
   });
   // valor do plantão (base + extras) para um total de décimos de ponto
   // R$ por ponto extra de um plantão, pelo que está gravado nos laudos dele (último que tiver o campo)
+  // valor do ponto de um plantão: o do laudo editado por último (uma troca de valor marca todos os laudos)
   function rateFromHistory(ss){
-    let r = null;
+    let r = null, best = null;
     const all = historyWithPending();
-    for (let i = 0; i < all.length; i++){ const e = all[i]; if (e && e.shiftStart === ss){ const v = validPointRate(e.extraRate); if (v) r = v; } }
+    for (let i = 0; i < all.length; i++){
+      const e = all[i];
+      if (!e || e.shiftStart !== ss) continue;
+      const v = validPointRate(e.extraRate);
+      if (v && (!best || verOf(e) >= verOf(best))){ r = v; best = e; }
+    }
     return r;
+  }
+  // o mesmo plantão aberto em dois aparelhos pode juntar laudos com valor do ponto ou base diferentes.
+  // Vale a troca de valor do ponto mais recente (a troca marca todos os laudos) e a base do 1º laudo (como
+  // ao reabrir). Os laudos diferentes passam a ter os mesmos valores (edição nova, vai para a planilha).
+  function normalizeShiftFields(){
+    const groups = new Map();
+    historyWithPending().forEach(function(e){ if (!isValidEntry(e)) return; const g = groups.get(e.shiftStart); if (g) g.push(e); else groups.set(e.shiftStart, [e]); });
+    let changed = 0;
+    const effRate = function(e){ return validPointRate(e.extraRate) || EXTRA_PER_POINT; };
+    groups.forEach(function(list, ss){
+      const rates = new Set(list.map(effRate)), bases = new Set(list.map(function(e){ return e.shiftBase; }));
+      if (rates.size <= 1 && bases.size <= 1) return;
+      let win = null, first = null;
+      list.forEach(function(e){
+        if (!win || verOf(e) > verOf(win) || (verOf(e) === verOf(win) && e.ts > win.ts)) win = e;
+        if (!first || e.ts < first.ts) first = e;
+      });
+      const rate = effRate(win), base = first.shiftBase;
+      list.forEach(function(e){
+        let ch = false;
+        if (rates.size > 1 && effRate(e) !== rate){ e.extraRate = rate; ch = true; }
+        if (bases.size > 1 && e.shiftBase !== base){ e.shiftBase = base; ch = true; }
+        if (ch){ touchEntry(e); changed++; }
+      });
+      if (shiftStart && shiftStart.getTime() === ss){ extraRate = rate; shiftBase = base; }
+    });
+    return changed;
   }
   function computeShiftValue(type, base, sumTenths, rate){
     const threshold = shiftConfigFor(type).metaTenths;
@@ -1569,11 +1605,12 @@
     add.forEach(function(k){ if (list.indexOf(k) === -1){ list.push(k); if (now) at[k] = now; else delete at[k]; } else if (now) at[k] = now; });
     remove.forEach(function(k){ delete at[k]; });
     list = trimRemoved(list);
-    storeSetImportant(REMOVED_KEY, JSON.stringify(list));
+    const ok = storeSetImportant(REMOVED_KEY, JSON.stringify(list));
     // quando cada marca foi feita (para saber, com dois aparelhos, o que é mais recente)
     const keep = {};
     list.forEach(function(k){ if (at[k]) keep[k] = at[k]; });
     storeSetImportant(REMOVED_AT_KEY, JSON.stringify(keep));
+    return ok; // false: armazenamento cheio — quem chamou desfaz (senão o laudo voltaria pela planilha)
   }
   var REMOVED_AT_KEY = 'contadorPlantaoRemovedAt_v1';
   function readRemovedAt(){
@@ -1642,8 +1679,12 @@
   var copiesCache = null;   // null = ainda carregando (nenhuma cópia nova é feita antes de carregar)
   var copiesInIdb = false;
   function idbDo(mode, fn){
-    return new Promise(function(res, rej){
-      let r;
+    return new Promise(function(resolve, reject){
+      let r, settled = false;
+      // se o navegador não responder em 4 s, desiste (as cópias ficam no localStorage)
+      const timer = setTimeout(function(){ if (!settled){ settled = true; reject(new Error('idb sem resposta')); } }, 4000);
+      const res = function(v){ if (!settled){ settled = true; clearTimeout(timer); resolve(v); } };
+      const rej = function(e){ if (!settled){ settled = true; clearTimeout(timer); reject(e); } };
       try{ r = indexedDB.open(IDB_NAME, 1); } catch(e){ rej(e); return; }
       r.onupgradeneeded = function(){ try{ r.result.createObjectStore(IDB_STORE); } catch(e){} };
       r.onerror = function(){ rej(r.error || new Error('idb')); };
@@ -1677,7 +1718,11 @@
   function writeCopies(copies){
     copiesCache = copies;
     if (!copiesInIdb){ writeCopiesLS(copies); return; }
-    idbDo('readwrite', function(st){ st.put(copies, COPIES_KEY); }).catch(function(){
+    // junta com o que já está lá (outra aba pode ter gravado uma cópia nesse meio-tempo)
+    idbDo('readwrite', function(st){
+      const q = st.get(COPIES_KEY);
+      q.onsuccess = function(){ const merged = trimCopies(cleanCopies(q.result).concat(copies)); copiesCache = merged; st.put(merged, COPIES_KEY); };
+    }).catch(function(){
       copiesInIdb = false; // o IndexedDB falhou: volta para o localStorage
       writeCopiesLS(copies);
     });
@@ -1691,7 +1736,8 @@
       return idbDo('readwrite', function(st){ st.put(list, COPIES_KEY); }).then(function(){
         copiesInIdb = true;
         copiesCache = list;
-        if (lsRaw !== null) storeRemove(COPIES_KEY); // só depois de gravado lá
+        // só depois de gravado lá, e só se ninguém regravou no localStorage nesse meio-tempo
+        if (lsRaw !== null && storeGet(COPIES_KEY) === lsRaw) storeRemove(COPIES_KEY);
       });
     }).catch(function(){ copiesInIdb = false; copiesCache = readCopiesLS(); });
   }
@@ -2177,8 +2223,8 @@
     laudos.splice(i, 1);
     laudos.forEach(function(l, idx){ l.number = idx + 1; });
     const remSnap = [storeGet(REMOVED_KEY), storeGet(REMOVED_AT_KEY)];
-    updateRemoved(removedCopies.map(entryKey), []); // antes do histórico: se o app fechar no meio, não volta sozinho
-    if (!saveHistory()){ rollbackTo(pre, pendingSnap, remSnap); return null; }
+    // marcas antes do histórico: se o app fechar no meio, não volta sozinho; se não gravarem, nada muda
+    if (!updateRemoved(removedCopies.map(entryKey), []) || !saveHistory()){ rollbackTo(pre, pendingSnap, remSnap); return null; }
     saveState();
     renderAll();
     return { pre: pre, post: storeGet(STORAGE_KEY), removed: removedCopies, added: [] };
@@ -2200,8 +2246,7 @@
     }
     l.tenths = tenths;
     const remSnap = [storeGet(REMOVED_KEY), storeGet(REMOVED_AT_KEY)];
-    updateRemoved(removedCopies.map(entryKey), addedCopies.map(entryKey)); // antes do histórico (ver acima)
-    if (!saveHistory()){ rollbackTo(pre, pendingSnap, remSnap); return null; }
+    if (!updateRemoved(removedCopies.map(entryKey), addedCopies.map(entryKey)) || !saveHistory()){ rollbackTo(pre, pendingSnap, remSnap); return null; } // marcas antes (ver acima)
     saveState();
     renderAll();
     return { pre: pre, post: storeGet(STORAGE_KEY), removed: removedCopies, added: addedCopies };
@@ -2251,8 +2296,8 @@
         }
       });
       ch.removed.forEach(function(r){ const c = copyEntry(r); touchEntry(c); history.push(c); }); // desfeito agora: é a edição mais recente
-      if (!saveHistory()){ storeSetMain(STORAGE_KEY, ch.post); syncFromStorage(); toast(FAIL); return; }
-      updateRemoved(ch.added.map(entryKey), ch.removed.map(entryKey));
+      const remSnap = [storeGet(REMOVED_KEY), storeGet(REMOVED_AT_KEY)];
+      if (!updateRemoved(ch.added.map(entryKey), ch.removed.map(entryKey)) || !saveHistory()){ rollbackRemoved(remSnap); storeSetMain(STORAGE_KEY, ch.post); syncFromStorage(); toast(FAIL); return; }
     }
     syncFromStorage();
     toast(doneMsg);
@@ -2406,7 +2451,10 @@
   function adjustRefTs(now, cur){
     if (!shiftStart || !Number.isFinite(lastLaudoTs)) return null;
     let ref = lastLaudoTs;
-    if (laudos.length === 0 && shiftStart.getTime() < ref) ref = shiftStart.getTime();
+    // o anterior: o último laudo (o cronômetro pode ter recomeçado depois, ao reabrir o plantão ou restaurar
+    // um backup) ou, no 1º laudo, o início oficial do plantão
+    const prev = laudos.length ? Number(laudos[laudos.length - 1].ts) : shiftStart.getTime();
+    if (Number.isFinite(prev) && prev > 0 && prev < ref) ref = prev;
     return ref > 0 && ref <= now && now - ref >= cur ? ref : null;
   }
   function adjustMaxMs(now, cur){
@@ -2824,12 +2872,13 @@
     else if (now <= endMs){ remainingLabel.textContent = 'Faltam'; secRemaining.textContent = formatHM(endMs - now); secRemaining.classList.remove('warn'); }
     else { remainingLabel.textContent = 'Passou do fim'; secRemaining.textContent = formatHM(now - endMs); secRemaining.classList.add('warn'); }
     const sum = sumTenths();
-    const elapsedMs = Math.max(0, now - startMs);
+    const workStart = workStartMs(), workDur = endMs - workStart; // se começou antes da hora oficial, conta daí
+    const elapsedMs = Math.max(0, now - workStart);
     const hours = Math.max(elapsedMs / 3600000, 1 / 60);
     heroRate.textContent = (laudos.length && elapsedMs > 0) ? ptBR((sum / 10) / hours, 2) : '--';
     // projeção: mantendo o ritmo do plantão até o fim (a partir de 30 min de plantão)
     if (laudos.length && elapsedMs >= 30 * 60000){
-      const projTenths = elapsedMs >= durMs ? sum : Math.round(sum * (durMs / elapsedMs));
+      const projTenths = elapsedMs >= workDur ? sum : Math.round(sum * (workDur / elapsedMs));
       secProjection.textContent = formatBRL(computeShiftValue(shiftType, shiftBase, projTenths, extraRate));
       secProjection.title = 'No ritmo do plantão até agora: ≈ ' + formatTenths(projTenths) + ' pts no fim';
     } else {
@@ -2853,9 +2902,16 @@
   }
   // previsão de quando um alvo é alcançado, no ritmo do plantão até agora. Se só desse depois do fim do
   // plantão, mostra o ritmo necessário para chegar lá a tempo (pontos por hora até o fim)
+  // começo de verdade do trabalho: o início oficial ou, se começou a laudar antes dele, o 1º laudo
+  function workStartMs(){
+    const s0 = shiftStart.getTime();
+    let w = s0;
+    laudos.forEach(function(l){ const t = Number(l.ts) - (Number(l.ms) > 0 ? Number(l.ms) : 0); if (Number.isFinite(t) && t > 0 && t < w) w = t; });
+    return w;
+  }
   function goalEta(remainingT){
     if (!shiftStart || remainingT <= 0) return null;
-    const now = Date.now(), startMs = shiftStart.getTime(), endMs = startMs + shiftDurMs();
+    const now = Date.now(), startMs = workStartMs(), endMs = shiftStart.getTime() + shiftDurMs();
     const elapsed = now - startMs, sum = sumTenths();
     if (!(sum > 0) || elapsed < 30 * 60000 || now >= endMs) return null;
     const eta = now + remainingT / (sum / elapsed);
@@ -3144,6 +3200,7 @@
     if (del){
       pendingDeleteShiftStart = del.dataset.shiftStart;
       deleteShiftTitle.textContent = 'Apagar plantão de ' + formatDateLabel(parseInt(pendingDeleteShiftStart, 10)) + '?';
+      showOnlineDelNotes();
       deleteShiftModal.classList.add('open');
       return;
     }
@@ -3218,8 +3275,8 @@
     history = history.filter(function(e){ return !inShift(e); });
     pendingHistory = pendingHistory.filter(function(e){ return !inShift(e); });
     const remSnap = [storeGet(REMOVED_KEY), storeGet(REMOVED_AT_KEY)];
-    updateRemoved(removed.filter(isValidEntry).map(entryKey), []); // excluído de propósito: também sai da planilha
-    if (!saveHistory()){ rollbackRemoved(remSnap); pendingHistory = oldPending; if (trashId) removeTrashItem(trashId); loadHistory(); toast('Não foi possível apagar (erro ao salvar).'); return; }
+    // excluído de propósito: também sai da planilha (marcas antes do histórico; se não gravarem, nada muda)
+    if (!updateRemoved(removed.filter(isValidEntry).map(entryKey), []) || !saveHistory()){ rollbackRemoved(remSnap); pendingHistory = oldPending; if (trashId) removeTrashItem(trashId); loadHistory(); toast('Não foi possível apagar (erro ao salvar).'); return; }
     renderSaveError();
     expandedShifts.delete(key);
     afterHistoryChange();
@@ -3231,7 +3288,8 @@
     });
   });
 
-  clearHistoryBtn.addEventListener('click', function(){ clearHistoryModal.classList.add('open'); });
+  function showOnlineDelNotes(){ Array.prototype.forEach.call(document.querySelectorAll('.online-del-note'), function(n){ n.hidden = !syncOn(); }); }
+  clearHistoryBtn.addEventListener('click', function(){ showOnlineDelNotes(); clearHistoryModal.classList.add('open'); });
   clearHistoryCancel.addEventListener('click', function(){ clearHistoryModal.classList.remove('open'); });
   clearHistoryModal.addEventListener('click', function(e){ if (e.target === clearHistoryModal) clearHistoryModal.classList.remove('open'); });
   clearHistoryConfirm.addEventListener('click', function(){
@@ -3253,8 +3311,8 @@
     history = history.filter(keep);
     pendingHistory = pendingHistory.filter(keep);
     const remSnap = [storeGet(REMOVED_KEY), storeGet(REMOVED_AT_KEY)];
-    updateRemoved(removed.filter(isValidEntry).map(entryKey), []); // excluído de propósito: também sai da planilha
-    if (!saveHistory()){ rollbackRemoved(remSnap); pendingHistory = oldPending; if (trashId) removeTrashItem(trashId); loadHistory(); toast('Não foi possível apagar (erro ao salvar).'); return; }
+    // excluído de propósito: também sai da planilha (marcas antes do histórico; se não gravarem, nada muda)
+    if (!updateRemoved(removed.filter(isValidEntry).map(entryKey), []) || !saveHistory()){ rollbackRemoved(remSnap); pendingHistory = oldPending; if (trashId) removeTrashItem(trashId); loadHistory(); toast('Não foi possível apagar (erro ao salvar).'); return; }
     renderSaveError();
     afterHistoryChange();
     toast('Histórico apagado (' + removed.length + ' laudos).', 'Desfazer', function(){
@@ -4055,6 +4113,10 @@
         .concat(newMarks.filter(function(k){ return !LR.has(k) && !hereKeys.has(k); }));
       if (marks.length) updateRemoved(marks, [], 0);
       // 5. o plantão em andamento acompanha (laudos dele que chegaram, foram corrigidos ou excluídos)
+      if (changed){
+        // o mesmo plantão nos dois aparelhos: valor do ponto e base iguais em todos os laudos dele
+        if (normalizeShiftFields() && !saveHistory()) return { ok: false };
+      }
       if (changed && shiftStart){
         reconcileLiveShift();
         const r = rateFromHistory(shiftStart.getTime());
@@ -4202,6 +4264,7 @@
     syncStatus.innerHTML = html;
   }
   $('syncNowBtn').addEventListener('click', function(){ syncError.textContent = ''; syncNow(true); });
+  $('syncCronoLink').addEventListener('click', function(e){ e.preventDefault(); backupModal.classList.remove('open'); goOtherApp(); });
   // ao abrir o app, ao voltar para ele e quando a internet volta
   function syncOnResume(){
     if (!syncOn() || syncHeld()) return;
@@ -4237,6 +4300,57 @@
     }
   });
 
+
+  // =====================================================================================
+  // Voltar do Android (botão ou gesto) e tecla Esc: fecham a janela aberta, em vez de sair do app
+  // (window.history: aqui "history" é a lista de laudos)
+  // =====================================================================================
+  const MODAL_DISMISS = {
+    startModal: 'startCloseBtn', resetModal: 'resetCancel', historyModal: 'historyCloseBtn', clearHistoryModal: 'clearHistoryCancel',
+    deleteShiftModal: 'deleteShiftCancel', backupModal: 'backupCloseBtn', settingsModal: 'settingsCloseBtn',
+    lapEditModal: 'lapEditCloseBtn', adjustModal: 'adjustCloseBtn', forgotPinModal: 'forgotPinCancel'
+  };
+  const modalEls = Array.prototype.slice.call(document.querySelectorAll('.modal-overlay'));
+  function topModal(){
+    let best = null, bz = -1;
+    modalEls.forEach(function(m){
+      if (!m.classList.contains('open')) return;
+      const z = Number(getComputedStyle(m).zIndex) || 0;
+      if (z >= bz){ bz = z; best = m; }
+    });
+    return best;
+  }
+  function dismissTopModal(){
+    const m = topModal();
+    if (!m) return false;
+    const btn = $(MODAL_DISMISS[m.id]);
+    if (btn) btn.click(); else m.classList.remove('open');
+    return true;
+  }
+  let backArmed = false, backIgnore = 0;
+  function syncBackTrap(){
+    const any = !!topModal();
+    if (any && !backArmed){
+      try{ window.history.pushState({ plantaoModal: 1 }, ''); backArmed = true; } catch(e){}
+    } else if (!any && backArmed){
+      backArmed = false;
+      backIgnore++;
+      try{ window.history.back(); } catch(e){ backIgnore--; }
+    }
+  }
+  window.addEventListener('popstate', function(){
+    if (backIgnore > 0){ backIgnore--; return; } // foi o próprio app desfazendo a entrada
+    if (!backArmed) return;
+    backArmed = false;   // o usuário apertou Voltar: a entrada já foi consumida
+    dismissTopModal();
+  });
+  try{
+    const modalWatch = new MutationObserver(syncBackTrap);
+    modalEls.forEach(function(m){ modalWatch.observe(m, { attributes: true, attributeFilter: ['class'] }); });
+    if (window.history.state && window.history.state.plantaoModal){ backIgnore++; window.history.back(); }
+  } catch(e){}
+  document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && dismissTopModal()) e.preventDefault(); });
+
   // ---------- trocar de app (no site): toque no nome, no alto ----------
   const SWITCH_HINT_KEY = 'laudosAppsTrocaVista_v1';
   var switchingApp = false; // só pula o aviso de "sair da página" (nunca bloqueia gravações)
@@ -4248,9 +4362,25 @@
       return;
     }
     saveStateIfNotStale();
-    switchingApp = true;
-    try{ if (!lockScreen.classList.contains('hidden')) sessionStorage.removeItem(SWITCH_TOKEN); else sessionStorage.setItem(SWITCH_TOKEN, String(Date.now())); } catch(e){}
-    location.href = './';
+    const go = function(){
+      switchingApp = true;
+      try{ if (!lockScreen.classList.contains('hidden')) sessionStorage.removeItem(SWITCH_TOKEN); else sessionStorage.setItem(SWITCH_TOKEN, String(Date.now())); } catch(e){}
+      location.href = './';
+    };
+    // laudos ainda não enviados: manda para a planilha antes (no máximo 4 s; sem internet, troca direto)
+    if (syncOn() && (syncDirty || syncBusy) && navigator.onLine !== false){
+      toast('Salvando na planilha…', null, null, 4000);
+      let waited = 0;
+      const tick = function(){
+        if ((!syncBusy && !syncDirty) || waited >= 4000) return go();
+        if (!syncBusy && syncDirty) syncNow(false);
+        waited += 200;
+        setTimeout(tick, 200);
+      };
+      tick();
+      return;
+    }
+    go();
   }
   function setupAppSwitch(){
     if (!ON_SITE) return;
