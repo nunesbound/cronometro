@@ -110,6 +110,12 @@
     white-space:nowrap;
   }
   .brand .clock{ font-size:18px; font-weight:600; color:var(--text); }
+  /* no site: tocar no nome troca de app (Cronômetro ⇄ Plantão) */
+  .brand.switchable{ cursor:pointer; -webkit-tap-highlight-color:transparent; border-radius:8px; padding:4px 6px; margin:-4px -6px; }
+  .brand.switchable:active{ background:var(--panel-2); }
+  .brand.switchable:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
+  .brand-swap{ display:inline-flex; align-items:center; gap:4px; }
+  .brand-swap svg{ width:12px; height:12px; color:var(--accent); flex:none; }
   .header-right{ display:flex; align-items:center; gap:6px; flex:0 0 auto; }
   .btn-pill{
     position:relative;
@@ -911,7 +917,20 @@
     font-family:'IBM Plex Mono', monospace;
   }
   .field-label{ display:block; font-size:12px; color:var(--muted); margin-bottom:6px; }
-  #adjustInput{ margin-bottom:10px; }
+  #adjustInput{ margin-bottom:4px; }
+  /* ajustar laudo atual: somar (ficou pausado enquanto laudava) ou reduzir (ficou contando sem laudar) */
+  .adj-add{ display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; margin-bottom:8px; }
+  .adj-add button, .adj-since{
+    height:42px; border-radius:8px; padding:0 4px;
+    background:var(--accent-dim); color:var(--accent); border:1px solid rgba(79,216,196,.22);
+    font-family:'IBM Plex Mono', monospace; font-weight:700; font-size:13px; letter-spacing:0; white-space:nowrap;
+  }
+  .adj-since{ width:100%; display:flex; justify-content:space-between; align-items:center; gap:8px; padding:0 12px; }
+  .adj-since .lbl{ font-family:'IBM Plex Sans', sans-serif; font-weight:600; font-size:12.5px; color:var(--text); text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  .adj-since .val{ flex:none; }
+  .adj-block{ margin-bottom:12px; }
+  .adj-block .quick-row{ margin-bottom:0; }
+  .time-preview{ font-family:'IBM Plex Mono', monospace; font-size:12.5px; color:var(--accent); min-height:17px; margin:2px 0 4px; }
   /* mensagens vazias não ocupam espaço */
   .modal-error:empty{ min-height:0; margin:0; }
   .backup-note:empty{ min-height:0; }
@@ -946,7 +965,7 @@
 
   <div class="topbar">
     <div class="brand">
-      <span class="brand-name">Cronômetro</span>
+      <span class="brand-name" id="brandName">Cronômetro</span>
       <span class="clock mono" id="clock">--:--:--</span>
     </div>
     <div class="header-right">
@@ -1201,9 +1220,20 @@
       <button class="btn-close-x" id="adjustCloseBtn" aria-label="Fechar">×</button>
     </div>
     <div class="modal-sub" id="adjustSub"></div>
-    <div class="quick-row" id="adjustQuick"></div>
-    <label class="field-label" for="adjustInput" id="adjustLabel">Tempo real deste laudo (min:seg ou minutos)</label>
-    <input class="text-input" id="adjustInput" inputmode="decimal" placeholder="ex.: 4:30 ou 4,5">
+    <div class="adj-block" id="adjustAddBlock">
+      <div class="field-label" id="adjustAddLabel">Somar (ficou pausado enquanto você laudava)</div>
+      <div class="adj-add" id="adjustAdd">
+        <button type="button" data-add="1">+1 min</button><button type="button" data-add="2">+2 min</button><button type="button" data-add="5">+5 min</button><button type="button" data-add="10">+10 min</button>
+      </div>
+      <button type="button" class="adj-since" id="adjustSince" hidden><span class="lbl" id="adjustSinceLbl"></span><span class="val" id="adjustSinceVal"></span></button>
+    </div>
+    <div class="adj-block" id="adjustCutBlock">
+      <div class="field-label" id="adjustCutLabel">Reduzir para (ficou contando sem você laudar)</div>
+      <div class="quick-row" id="adjustQuick"></div>
+    </div>
+    <label class="field-label" for="adjustInput" id="adjustLabel">Ou digite o tempo real (min:seg ou minutos)</label>
+    <input class="text-input" id="adjustInput" inputmode="decimal" autocomplete="off" placeholder="ex.: 4:30 ou 4,5">
+    <div class="time-preview" id="adjustPreview" aria-live="polite"></div>
     <div class="modal-error" id="adjustError"></div>
     <div class="modal-actions">
       <button class="btn-modal-cancel" id="adjustCancelBtn">Cancelar</button>
@@ -1256,7 +1286,7 @@
   const REMOVED_KEY = 'cronometroLaudosRemoved_v1';
   const RESCUE_KEY = 'cronometroLaudosRescue_v1';
 
-  const APP_VERSION = '18 · 19/11/2026'; // aparece em Ajustes e na tela do PIN: mostra qual cópia do arquivo está aberta
+  const APP_VERSION = '19 · 12/12/2026'; // aparece em Ajustes e na tela do PIN: mostra qual cópia do arquivo está aberta
   const $ = function(id){ return document.getElementById(id); };
 
   // ---------- referências da tela ----------
@@ -1289,6 +1319,8 @@
   const valuesError = $('valuesError'), resetValuesBtn = $('resetValuesBtn');
   const adjustModal = $('adjustModal'), adjustSub = $('adjustSub'), adjustQuick = $('adjustQuick');
   const adjustInput = $('adjustInput'), adjustError = $('adjustError'), adjustApplyBtn = $('adjustApplyBtn');
+  const adjustAddBlock = $('adjustAddBlock'), adjustAdd = $('adjustAdd'), adjustSince = $('adjustSince'), adjustPreview = $('adjustPreview');
+  const adjustCutBlock = $('adjustCutBlock');
   const lapEditModal = $('lapEditModal'), lapEditTitle = $('lapEditTitle'), lapEditSub = $('lapEditSub');
   const lapEditValues = $('lapEditValues'), lapDeleteBtn = $('lapDeleteBtn'), lapDeleteHint = $('lapDeleteHint');
   const goalRateInput = $('goalRateInput'), goalRateSuggest = $('goalRateSuggest'), goalRateHint = $('goalRateHint');
@@ -1303,7 +1335,9 @@
   let accumulated = 0;      // tempo total acumulado (todas as pausas somadas)
   let lastLapTotal = 0;     // tempo total no momento em que o último laudo foi finalizado
   let rafId = null; // próximo redesenho agendado do cronômetro (setTimeout)
+  let pausedSince = null; // quando foi pausado (só nesta aba; depois de recarregar usa o tempo desde o laudo anterior)
   let laps = [];            // { number, lapMs, totalMs, value, label, ts, place, kind } — sessão atual
+  let iotFrom = null;       // tempo total da sessão quando o IOT foi escolhido (null = desconhecido)
   let history = [];         // { ts, lapMs, value [, place, kind] } — todo laudo já finalizado, para sempre
   let pendingHistory = [];  // laudos que não conseguiram ser gravados (tenta de novo no próximo salvamento)
   let lastPersistedRaw = null;
@@ -1360,8 +1394,17 @@
     return !!e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || e.code === 1014);
   }
   // em caso de espaço cheio, libera só o que é opcional (cópias extras) — nunca o histórico nem a sessão
-  function freeOptionalStorage(){
-    ['cronometroLaudosSyncBase_v1', COPIES_KEY, TRASH_KEY, RESCUE_KEY].forEach(storeRemove);
+  // o que pode ser apagado para caber o principal, na ordem: o que é só otimização, as cópias automáticas,
+  // a lixeira e, por último, a cópia de dado danificado (essas duas com aviso)
+  function freeAndRetry(key, value, order){
+    for (let i = 0; i < order.length; i++){
+      if (storeGet(order[i]) === null) continue;
+      storeRemove(order[i]);
+      if (order[i] === TRASH_KEY) showNotice('Armazenamento cheio: para salvar seus laudos, apaguei a lixeira deste aparelho (o que tinha sido excluído). Baixe um backup e libere espaço.');
+      if (order[i] === RESCUE_KEY) showNotice('Armazenamento cheio: para salvar seus laudos, apaguei a cópia de um dado danificado. Baixe um backup e libere espaço.');
+      try{ localStorage.setItem(key, value); return true; } catch(e){}
+    }
+    return false;
   }
   // gravação dos dados principais (sessão e histórico)
   function storeSetMain(key, value){
@@ -1369,14 +1412,17 @@
     let ok = false;
     try{ localStorage.setItem(key, value); ok = true; }
     catch(e){
-      if (isQuotaError(e)){
-        freeOptionalStorage();
-        try{ localStorage.setItem(key, value); ok = true; } catch(e2){}
-      }
+      if (isQuotaError(e)) ok = freeAndRetry(key, value, ['cronometroLaudosSyncBase_v1', COPIES_KEY, TRASH_KEY, RESCUE_KEY]);
     }
     if (ok) saveFailures.delete(key); else saveFailures.add(key);
     renderSaveError();
     return ok;
+  }
+  // marcas de corrigido/excluído: se não couber, libera o que é só otimização e as cópias automáticas
+  function storeSetImportant(key, value){
+    if (appLeaving) return true;
+    try{ localStorage.setItem(key, value); return true; }
+    catch(e){ return isQuotaError(e) ? freeAndRetry(key, value, ['cronometroLaudosSyncBase_v1', COPIES_KEY]) : false; }
   }
   // gravação de dados opcionais (ajustes, cópias, lixeira): se falhar, não atrapalha nada
   function storeSetOptional(key, value){
@@ -1553,7 +1599,10 @@
   // PIN (privacidade local, não é criptografia de verdade)
   // =====================================================================================
   let pinMode = 'enter';
-  function getSavedPin(){ return storeGet(PIN_KEY); }
+  // no site, o Cronômetro e o Plantão ficam no mesmo endereço: um PIN só (o de qualquer um dos dois)
+  var ON_SITE = location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+  var OTHER_PIN_KEY = 'contadorPlantaoPin_v1';
+  function getSavedPin(){ return storeGet(PIN_KEY) || (ON_SITE ? storeGet(OTHER_PIN_KEY) : null); }
 
   function refreshLockUI(){
     const saved = getSavedPin();
@@ -1580,6 +1629,7 @@
     lockScreen.classList.add('hidden');
     lockInput.blur();
     setTimeout(maybePromptOldSession, 500);
+    setTimeout(maybeSwitchHint, 1200);
   }
 
   lockInput.addEventListener('input', function(){
@@ -1602,6 +1652,7 @@
   forgotPinModal.addEventListener('click', function(e){ if (e.target === forgotPinModal) forgotPinModal.classList.remove('open'); });
   forgotPinConfirm.addEventListener('click', function(){
     storeRemove(PIN_KEY);
+    if (ON_SITE) storeRemove(OTHER_PIN_KEY); // o PIN é o mesmo para os dois apps no site
     forgotPinModal.classList.remove('open');
     refreshLockUI();
   });
@@ -1705,7 +1756,8 @@
       startTimestamp: startTimestamp,
       accumulated: accumulated,
       lastLapTotal: lastLapTotal,
-      laps: laps
+      laps: laps,
+      iotFrom: iotFrom // campo novo (versões anteriores ignoram)
     });
   }
   function saveState(){
@@ -1743,6 +1795,7 @@
     accumulated = Math.max(0, Number(data.accumulated) || 0);
     lastLapTotal = Math.max(0, Number(data.lastLapTotal) || 0);
     laps = Array.isArray(data.laps) ? data.laps.filter(function(l){ return l && typeof l === 'object' && Number.isFinite(l.lapMs); }) : [];
+    iotFrom = Number.isFinite(Number(data.iotFrom)) && data.iotFrom !== null ? Number(data.iotFrom) : null;
     if (running && !startTimestamp) running = false; // estado incoerente: não sai contando sozinho
   }
   function clearSavedState(){
@@ -1804,20 +1857,22 @@
     try{ const r = JSON.parse(storeGet(REMOVED_KEY) || '[]'); return Array.isArray(r) ? r.filter(function(k){ return typeof k === 'string'; }) : []; }
     catch(e){ return []; }
   }
-  function updateRemoved(add, remove){
+  // when: hora da exclusão/correção (padrão: agora). 0 = desconhecida (marca que veio da planilha ou de um
+  // backup): aí qualquer edição/restauração desse laudo feita em outro lugar vale mais que a marca
+  function updateRemoved(add, remove, when){
     remove = remove || [];
     add = (add || []).filter(function(k){ return remove.indexOf(k) === -1; });
     let list = readRemoved();
     if (remove.length) list = list.filter(function(k){ return remove.indexOf(k) === -1; });
-    const at = readRemovedAt(), now = Date.now();
-    add.forEach(function(k){ if (list.indexOf(k) === -1) list.push(k); at[k] = now; });
+    const at = readRemovedAt(), now = when === undefined ? Date.now() : when;
+    add.forEach(function(k){ if (list.indexOf(k) === -1){ list.push(k); if (now) at[k] = now; else delete at[k]; } else if (now) at[k] = now; });
     remove.forEach(function(k){ delete at[k]; });
     list = trimRemoved(list);
-    storeSetOptional(REMOVED_KEY, JSON.stringify(list));
+    storeSetImportant(REMOVED_KEY, JSON.stringify(list));
     // quando cada marca foi feita (para saber, com dois aparelhos, o que é mais recente)
     const keep = {};
     list.forEach(function(k){ if (at[k]) keep[k] = at[k]; });
-    storeSetOptional(REMOVED_AT_KEY, JSON.stringify(keep));
+    storeSetImportant(REMOVED_AT_KEY, JSON.stringify(keep));
   }
   var REMOVED_AT_KEY = 'cronometroLaudosRemovedAt_v1';
   function readRemovedAt(){
@@ -2193,10 +2248,16 @@
       iotStoppedHinted = false;
       setRunningUI(true);
       render();
+      // retomou depois de uma pausa: se você já estava laudando, o atalho soma esse tempo
+      const cur = currentLapMs(), ref = adjustRefTs(startTimestamp, cur);
+      const pauseLen = pausedSince !== null && pausedSince <= startTimestamp ? startTimestamp - pausedSince : (ref !== null ? startTimestamp - ref - cur : 0);
+      pausedSince = null;
+      if (pauseLen >= 120000 && adjustMaxMs(startTimestamp, cur) - cur >= 60000) toast('Retomado depois de ' + formatDur(pauseLen) + ' de pausa. Já estava ' + (iotMode() ? 'no IOT' : 'laudando') + '?', 'Somar tempo', openAdjust);
     } else {
       checkClockJump();
       accumulated += Math.max(0, Date.now() - startTimestamp);
       if (accumulated < lastLapTotal) accumulated = lastLapTotal; // nunca deixa o laudo atual negativo
+      pausedSince = Date.now(); // só na memória: para o aviso "retomado depois de X de pausa"
       clearTimeout(rafId);
       setRunningUI(false);
       render();
@@ -2343,7 +2404,28 @@
   function closeIotTail(forReset){
     if (isStale()) syncFromStorage();
     const last = laps[laps.length - 1];
-    if (!last || isTimed(last)) return true;
+    const examSince = !!last && !isTimed(last) && (iotFrom === null || Number(last.totalMs) >= iotFrom);
+    if (!examSince){
+      // nenhum exame do IOT desde que ele foi escolhido: esse tempo sai do relógio (com desfazer), senão
+      // entraria no próximo laudo cronometrado e estragaria a velocidade
+      if (forReset) return true; // zerar já descarta o relógio
+      checkClockJump();
+      const tot = totalElapsed();
+      const from = iotFrom !== null && iotFrom >= lastLapTotal && iotFrom <= tot ? iotFrom : lastLapTotal;
+      const gone = tot - from;
+      if (gone < 60000) return true; // toque rápido no IOT e volta: o tempo fica no laudo em andamento
+      const pre0 = stateRaw();
+      accumulated = from;
+      if (running) startTimestamp = Date.now();
+      iotFrom = null;
+      if (!saveState()){ rollbackTo(pre0); return true; }
+      iotLeftAt = Date.now(); // o "desde o laudo anterior" não pode trazer de volta esse tempo
+      const ch0 = { pre: pre0, post: storeGet(STORAGE_KEY), removed: [], added: [] };
+      toast('IOT sem nenhum exame: ' + formatDur(gone) + ' não foram contados (nem entram no próximo laudo).', 'Desfazer', function(){
+        revertChange(ch0, 'Tempo devolvido ao relógio. Toque nele para ajustar.');
+      }, 10000);
+      return true;
+    }
     checkClockJump();
     const total = totalElapsed();
     const tail = Math.max(0, total - lastLapTotal);
@@ -2382,12 +2464,15 @@
       return true;
     }
     saveState();
+    iotLeftAt = Date.now(); // o trecho já foi para o exame: o "desde o exame anterior" começa agora
     return true;
   }
   placeSeg.addEventListener('click', function(e){
     const b = e.target.closest('.place-btn');
     if (!b || !isSelectable(b.dataset.place) || prefs.place === b.dataset.place) return;
-    if (iotMode()) closeIotTail(false); // saindo do IOT: fecha o tempo do período
+    if (iotMode()){ closeIotTail(false); iotFrom = null; } // saindo do IOT: fecha o tempo do período
+    else if (b.dataset.place === 'ensino'){ checkClockJump(); iotFrom = totalElapsed(); } // entrando: marca de onde começa
+    saveState();
     prefs.place = b.dataset.place;
     savePrefs();
     renderPlace();
@@ -2425,7 +2510,7 @@
     const prevRaw = storeGet(STORAGE_KEY);
     const prevCount = laps.length;
     clearTimeout(rafId);
-    running = false; startTimestamp = 0; accumulated = 0; lastLapTotal = 0; laps = [];
+    running = false; startTimestamp = 0; accumulated = 0; lastLapTotal = 0; laps = []; iotFrom = null;
     clearSavedState();
     renderStats();
     setRunningUI(false);
@@ -2868,53 +2953,185 @@
   lapEditModal.addEventListener('click', function(e){ if (e.target === lapEditModal) closeLapEdit(); });
 
   // ---------- Ajustar o laudo atual (ex.: esqueceu o cronômetro ligado) ----------
+  // "4:30" = 4 min 30 s · "1:05:00" ou "1h05" = 1 h 5 min · "4,5" = 4 min 30 s
   function parseDurationInput(str){
-    const s = String(str || '').trim().replace(/\s+/g, '');
+    const s = String(str || '').trim().replace(/\s+/g, '').toLowerCase();
     if (!s) return NaN;
+    let m = /^(\d+)h(\d{1,2})?(min)?$/.exec(s);
+    if (m) return Number(m[2] || 0) > 59 ? NaN : (Number(m[1]) * 60 + Number(m[2] || 0)) * 60000;
     if (s.indexOf(':') !== -1){
       const p = s.split(':');
+      if (p.length === 3){
+        if (!/^\d+$/.test(p[0]) || !/^\d{1,2}$/.test(p[1]) || !/^\d{1,2}$/.test(p[2]) || Number(p[1]) > 59 || Number(p[2]) > 59) return NaN;
+        return ((Number(p[0]) * 60 + Number(p[1])) * 60 + Number(p[2])) * 1000;
+      }
       if (p.length !== 2 || !/^\d+$/.test(p[0]) || !/^\d{1,2}$/.test(p[1]) || Number(p[1]) > 59) return NaN;
       return (Number(p[0]) * 60 + Number(p[1])) * 1000;
     }
+    if (!/^\d+([.,]\d+)?$/.test(s)) return NaN;
     const n = Number(s.replace(',', '.'));
     return Number.isFinite(n) && n >= 0 ? Math.round(n * 60000) : NaN;
+  }
+  // "+5" ou "+4:30" = somar; "-2" = tirar; sem sinal = tempo real do laudo
+  function parseAdjustInput(str){
+    const t = String(str || '').trim().replace(/\s+/g, '');
+    if (!t) return null;
+    const c = t.charAt(0);
+    if (c === '+' || c === '-' || c === '−'){
+      const ms = parseDurationInput(t.slice(1));
+      return Number.isFinite(ms) ? { rel: c === '+' ? 1 : -1, ms: ms } : null;
+    }
+    const ms = parseDurationInput(t);
+    return Number.isFinite(ms) ? { rel: 0, ms: ms } : null;
+  }
+  function formatRel(ms){ // "+5" (minutos inteiros) ou "+12:07"
+    const sec = Math.round(Math.max(0, ms) / 1000);
+    return '+' + (sec % 60 ? Math.floor(sec / 60) + ':' + pad(sec % 60) : String(sec / 60));
+  }
+  // hora em que o laudo anterior (no IOT: o exame anterior) desta sessão foi registrado: o laudo atual
+  // não pode ter começado antes dela. null = 1º da sessão (ou horário incoerente: relógio mudou)
+  var iotLeftAt = 0; // quando o trecho do IOT foi fechado (o tempo antes disso já foi contado ou descartado)
+  function adjustRefTs(now, cur){
+    const last = laps.length ? laps[laps.length - 1] : null;
+    let t = last ? Number(last.ts) : NaN;
+    if (Number.isFinite(t) && iotLeftAt > t) t = iotLeftAt;
+    return Number.isFinite(t) && t > 0 && t <= now && now - t >= cur ? t : null;
+  }
+  // o máximo que o laudo atual pode ter: o tempo desde o laudo anterior (e nunca 12 h ou mais, que já é cronômetro esquecido)
+  function adjustMaxMs(now, cur){
+    const ref = adjustRefTs(now, cur);
+    return ref !== null ? Math.min(now - ref, FORGOT_MS - 1000) : FORGOT_MS - 1000;
+  }
+  let adjustSinceMark = null; // { text, ref }: o campo mostra o atalho "tudo desde o laudo anterior"
+  let adjustLiveTimer = null;
+  // tempo que o laudo atual vai ter, conforme o que está no campo (NaN = inválido)
+  function adjustTargetMs(cur, now){
+    const v = adjustInput.value;
+    if (adjustSinceMark && v.trim() === adjustSinceMark.text) return Math.max(0, now - adjustSinceMark.ref);
+    const sp = parseAdjustInput(v);
+    if (!sp) return NaN;
+    return sp.rel > 0 ? cur + sp.ms : (sp.rel < 0 ? cur - sp.ms : sp.ms);
+  }
+  function adjustLive(){
+    if (!adjustModal.classList.contains('open')){ clearInterval(adjustLiveTimer); adjustLiveTimer = null; return; }
+    const now = Date.now(), cur = currentLapMs(), iot = iotMode();
+    adjustSub.innerHTML = (iot
+      ? 'Passaram <b>' + formatMinSec(cur) + '</b> desde o último exame do IOT (ou desde o início).'
+      : 'O laudo Nº ' + (laps.length + 1) + ' está com <b>' + formatMinSec(cur) + '</b>.') +
+      (running ? '' : ' O cronômetro está ' + (accumulated > 0 ? 'pausado.' : 'parado.'));
+    const max = adjustMaxMs(now, cur), ref = adjustRefTs(now, cur);
+    adjustAddBlock.hidden = max - cur < 1000;
+    const gap = ref !== null ? now - ref - cur : 0;
+    adjustSince.hidden = !(ref !== null && gap >= 30000 && now - ref <= max);
+    if (!adjustSince.hidden){
+      $('adjustSinceLbl').textContent = 'Desde ' + (iot ? 'o exame anterior' : 'o laudo anterior') + ' (' + formatHourMin(ref) + ')';
+      $('adjustSinceVal').textContent = formatRel(gap);
+    }
+    const v = adjustInput.value.trim();
+    let prev = '';
+    if (v){
+      const tgt = adjustTargetMs(cur, now);
+      if (Number.isFinite(tgt) && tgt >= 0){
+        const d = tgt - cur;
+        prev = 'Fica ' + formatMinSec(tgt) + (Math.abs(d) >= 1000 ? ' (' + (d > 0 ? '+' : '−') + formatMinSec(Math.abs(d)) + ')' : '');
+      }
+    }
+    adjustPreview.textContent = prev;
   }
   function openAdjust(){
     if (isStale()) syncFromStorage();
     const cur = currentLapMs();
-    if (cur < 1000){ toast('Nada para ajustar: o laudo atual está zerado.'); return; }
     const iot = iotMode();
     $('adjustTitle').textContent = iot ? 'Ajustar tempo do IOT' : 'Ajustar laudo atual';
-    $('adjustLabel').textContent = iot ? 'Tempo real deste trecho (min:seg ou minutos)' : 'Tempo real deste laudo (min:seg ou minutos)';
-    adjustSub.innerHTML = iot
-      ? 'Passaram <b>' + formatDur(cur) + '</b> desde o último exame do IOT (ou desde o início). Se o cronômetro ficou ligado sem você estar no IOT, informe o tempo real desse trecho. O tempo descontado também sai do tempo total da sessão.'
-      : 'O laudo Nº ' + (laps.length + 1) + ' está com <b>' + formatDur(cur) + '</b>. Se o cronômetro ficou ligado sem você laudar, informe o tempo real. O tempo descontado também sai do tempo total da sessão.';
+    $('adjustAddLabel').textContent = iot ? 'Somar (ficou pausado enquanto você estava no IOT)' : 'Somar (ficou pausado enquanto você laudava)';
+    $('adjustCutLabel').textContent = iot ? 'Reduzir para (ficou contando fora do IOT)' : 'Reduzir para (ficou contando sem você laudar)';
+    $('adjustLabel').textContent = iot ? 'Ou digite o tempo real do trecho (min:seg ou minutos)' : 'Ou digite o tempo real (min:seg ou minutos)';
     const opts = [{ label: 'Zerar (00:00)', ms: 0 }];
     if (!iot && currentAvgMs > 0) opts.push({ label: 'Média ' + formatMinSec(currentAvgMs), ms: Math.round(currentAvgMs / 1000) * 1000 });
     opts.push({ label: '5 min', ms: 300000 }, { label: '10 min', ms: 600000 });
-    adjustQuick.innerHTML = opts.filter(function(o){ return o.ms < cur; }).map(function(o){
-      return '<button data-ms="' + o.ms + '">' + o.label + '</button>';
+    const cut = cur >= 1000 ? opts.filter(function(o){ return o.ms < cur; }) : [];
+    adjustQuick.innerHTML = cut.map(function(o){
+      return '<button type="button" data-ms="' + o.ms + '">' + o.label + '</button>';
     }).join('');
+    adjustCutBlock.hidden = cut.length === 0;
     adjustInput.value = '';
+    adjustSinceMark = null;
     adjustError.textContent = '';
+    adjustPreview.textContent = '';
     adjustModal.classList.add('open');
+    adjustLive();
+    if (adjustAddBlock.hidden && adjustCutBlock.hidden){ closeAdjust(); toast('Nada para ajustar agora.'); return; }
+    clearInterval(adjustLiveTimer);
+    adjustLiveTimer = setInterval(adjustLive, 500);
   }
-  function closeAdjust(){ adjustModal.classList.remove('open'); }
+  function closeAdjust(){ adjustModal.classList.remove('open'); clearInterval(adjustLiveTimer); adjustLiveTimer = null; }
   adjustQuick.addEventListener('click', function(e){
     const b = e.target.closest('button[data-ms]');
     if (!b) return;
     adjustInput.value = formatMinSec(Number(b.dataset.ms));
+    adjustSinceMark = null;
     adjustError.textContent = '';
+    adjustLive();
   });
+  // +1/+2/+5/+10: cada toque soma ao que já está no campo (+5 e depois +2 = +7)
+  adjustAdd.addEventListener('click', function(e){
+    const b = e.target.closest('button[data-add]');
+    if (!b) return;
+    const add = Number(b.dataset.add) * 60000;
+    const v = adjustInput.value.trim();
+    let base = 0;
+    if (adjustSinceMark && v === adjustSinceMark.text) base = Math.max(0, Date.now() - adjustSinceMark.ref - currentLapMs());
+    else { const sp = parseAdjustInput(v); if (sp && sp.rel > 0) base = sp.ms; }
+    adjustInput.value = formatRel(base + add);
+    adjustSinceMark = null;
+    adjustError.textContent = '';
+    adjustLive();
+  });
+  adjustSince.addEventListener('click', function(){
+    const now = Date.now(), cur = currentLapMs(), ref = adjustRefTs(now, cur);
+    if (ref === null) return;
+    adjustInput.value = formatRel(now - ref - cur);
+    adjustSinceMark = { text: adjustInput.value, ref: ref };
+    adjustError.textContent = '';
+    adjustLive();
+  });
+  adjustInput.addEventListener('input', function(){ adjustSinceMark = adjustSinceMark && adjustInput.value.trim() === adjustSinceMark.text ? adjustSinceMark : null; adjustError.textContent = ''; adjustLive(); });
+  adjustInput.addEventListener('keydown', function(e){ if (e.key === 'Enter'){ e.preventDefault(); adjustApplyBtn.click(); } });
   adjustApplyBtn.addEventListener('click', function(){
-    const ms = parseDurationInput(adjustInput.value);
-    if (!Number.isFinite(ms)){ adjustError.textContent = 'Digite um tempo válido (ex.: 4:30 ou 4,5).'; return; }
+    if (!Number.isFinite(adjustTargetMs(0, Date.now()))){ adjustError.textContent = 'Digite um tempo válido (ex.: 4:30, 4,5 ou +5).'; return; }
     if (isStale()) syncFromStorage();
+    checkClockJump();
+    const now = Date.now();
     const total = totalElapsed();
     const cur = Math.max(0, total - lastLapTotal);
-    if (ms >= cur){ adjustError.textContent = 'O novo tempo precisa ser menor que o atual (' + formatMinSec(cur) + ').'; return; }
-    const d = cur - ms;
+    const ms = adjustTargetMs(cur, now);
+    const iot = iotMode();
+    if (!(ms >= 0)){ adjustError.textContent = 'Não dá para tirar mais do que o tempo atual (' + formatMinSec(cur) + ').'; return; }
+    if (Math.abs(ms - cur) < 1000){ adjustError.textContent = 'Nada muda: ' + (iot ? 'o trecho' : 'o laudo atual') + ' já está com ' + formatMinSec(cur) + '.'; return; }
     const pre = stateRaw();
+    if (ms > cur){
+      // somar: o tempo em que o cronômetro ficou pausado (ou parado) enquanto você laudava
+      const max = adjustMaxMs(now, cur), ref = adjustRefTs(now, cur);
+      if (ms > max + 999){
+        adjustError.textContent = ref !== null
+          ? 'No máximo ' + formatMinSec(max) + ': ' + (iot ? 'o exame anterior foi registrado' : 'o laudo anterior foi registrado') + ' às ' + formatHourMin(ref) + '.'
+          : 'Tempo grande demais para um laudo só (máximo ' + formatDur(max) + ').';
+        return;
+      }
+      const d = Math.min(ms, max) - cur;
+      const wasStopped = !running;
+      accumulated += d;
+      if (wasStopped){ startTimestamp = now; lastWallNow = now; iotStoppedHinted = false; running = true; } // você está laudando: volta a contar
+      if (!saveState()){ rollbackTo(pre); closeAdjust(); return; }
+      closeAdjust();
+      if (wasStopped) setRunningUI(true);
+      renderStats();
+      render();
+      const ch = { pre: pre, post: storeGet(STORAGE_KEY), removed: [], added: [] };
+      toast((iot ? 'Trecho do IOT: ' : 'Laudo atual: ') + formatMinSec(cur + d) + ' (somados ' + formatDur(d) + ').' + (wasStopped ? ' O cronômetro voltou a contar.' : ''), 'Desfazer', function(){ revertChange(ch, 'Ajuste desfeito.'); });
+      return;
+    }
+    const d = cur - ms;
     accumulated = Math.max(0, total - d);
     if (running) startTimestamp = Date.now();
     if (!saveState()){ rollbackTo(pre); closeAdjust(); return; }
@@ -2922,7 +3139,7 @@
     renderStats();
     render();
     const ch = { pre: pre, post: storeGet(STORAGE_KEY), removed: [], added: [] };
-    toast((iotMode() ? 'Trecho do IOT' : 'Laudo atual') + ' ajustado para ' + formatMinSec(ms) + ' (descontados ' + formatDur(d) + ').', 'Desfazer', function(){ revertChange(ch, 'Ajuste desfeito.'); });
+    toast((iot ? 'Trecho do IOT' : 'Laudo atual') + ' ajustado para ' + formatMinSec(ms) + ' (descontados ' + formatDur(d) + ').', 'Desfazer', function(){ revertChange(ch, 'Ajuste desfeito.'); });
   });
   $('adjustCancelBtn').addEventListener('click', closeAdjust);
   $('adjustCloseBtn').addEventListener('click', closeAdjust);
@@ -3313,6 +3530,10 @@
     loadHistory();
     const removed = historyWithPending().slice();
     if (!removed.length) return;
+    if (syncOn() && removed.length > MAX_REMOVED){
+      toast('Com o salvar online ligado, não dá para apagar mais de ' + formatInt(MAX_REMOVED) + ' laudos de uma vez (o resto voltaria da planilha). Apague por dia, ou desconecte antes.', null, null, 9000);
+      return;
+    }
     // primeiro guarda a cópia na lixeira; só apaga se ela foi guardada
     const trashId = pushTrash('Todo o histórico', removed);
     if (!trashId && !allInLastBackup(removed)){ toast(NO_TRASH_MSG); return; }
@@ -3586,7 +3807,7 @@
     changes.forEach(function(c){ setFrom(c.e, c.n); });
     const oldKeys = changes.map(function(c){ return entryKey(c.old); });
     const newKeys = changes.map(function(c){ return entryKey(c.e); });
-    updateRemoved(oldKeys, newKeys); // antes do histórico: a versão antiga não volta com outro backup
+    updateRemoved(oldKeys, newKeys, 0); // antes do histórico: a versão antiga não volta com outro backup
     if (!saveHistory()){
       changes.forEach(function(c){ setFrom(c.e, c.old); });
       updateRemoved(newKeys, oldKeys);
@@ -3622,7 +3843,7 @@
     const keysHere = new Set(historyWithPending().map(function(e){ return e ? entryKey(e) : ''; }));
     const keysInBackup = new Set(data.history.filter(isValidEntry).map(entryKey));
     const marks = data.removed.filter(function(k){ return typeof k === 'string' && /^\d+\|\d+(\.\d+)?\|\d+(\.\d+)?$/.test(k) && !keysHere.has(k) && !keysInBackup.has(k); });
-    if (marks.length) updateRemoved(marks.slice(-2000), []);
+    if (marks.length) updateRemoved(marks.slice(-2000), [], 0);
   }
   // ajustes (botões, metas): só se este aparelho ainda não tem ajustes próprios ou estava vazio (arquivo novo)
   function applyPrefsFrom(data, wasEmpty){
@@ -3680,11 +3901,13 @@
 
     // só restaura a sessão do backup se não houver sessão aqui, pra não apagar um laudo em andamento
     const hasActiveSession = laps.length > 0 || accumulated > 0;
+    const expAt = Number(data.exportedAt);
+    const recentBackup = Number.isFinite(expAt) && Date.now() - expAt < 12 * 3600000 && expAt <= Date.now() + 60000;
     let sessionRestored = false;
     const importedLaps = Array.isArray(data.state.laps) ? data.state.laps.filter(function(l){
       return l && typeof l === 'object' && Number.isFinite(l.lapMs) && l.lapMs >= 0 && Number.isFinite(l.value) && l.value >= 0;
     }) : [];
-    if (!hasActiveSession && importedLaps.length > 0){
+    if (!hasActiveSession && recentBackup && importedLaps.length > 0){
       running = false; // nunca restaura já "rodando": evita cronômetro correndo sem você perceber
       startTimestamp = 0;
       accumulated = Math.max(0, Number(data.state.accumulated) || 0);
@@ -3943,7 +4166,7 @@
       // 5. marcas: as de lá (menos as de laudos que existem aqui) e as das versões que perderam aqui
       const hereKeys = new Set(historyWithPending().filter(isValidEntry).map(entryKey));
       const marks = Array.from(RR).filter(function(k){ return !hereKeys.has(k) && !LR.has(k); }).concat(newMarks.filter(function(k){ return !LR.has(k); }));
-      if (marks.length) updateRemoved(marks, []);
+      if (marks.length) updateRemoved(marks, [], 0);
       applyPrefsFrom(data, wasEmpty);
       return { ok: true, added: changed };
     } finally {
@@ -4211,12 +4434,19 @@
     clearTimeout(logoutTimer);
     btn.classList.remove('armed');
     if (running){ btn.textContent = 'Sair deste aparelho'; syncError.textContent = 'Pause o cronômetro antes de sair.'; return; }
+    const plMsg = plantaoBlocksLogout();
+    if (plMsg){ btn.textContent = 'Sair deste aparelho'; syncError.textContent = plMsg; return; }
     btn.disabled = true; btn.textContent = 'Conferindo a planilha…';
     syncNow(true).then(function(ok){
       if (!ok || !syncOn() || syncBusy) throw new Error('sync');
       if (syncSig(buildBackupPayload()) !== syncCfg.sig) throw new Error('diferente');
+      if (plantaoBlocksLogout()) throw new Error('plantao');
+      return plantaoSheetMatches();
+    }).then(function(match){
+      if (!match) throw new Error('plantao-planilha');
       const keys = [];
-      for (let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if (k && k.indexOf('cronometroLaudos') === 0) keys.push(k); }
+      for (let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if (k && (k.indexOf('cronometroLaudos') === 0 || k.indexOf('contadorPlantao') === 0)) keys.push(k); }
+      try{ sessionStorage.removeItem('laudosAppsTroca'); } catch(e){}
       appLeaving = true;
       keys.forEach(function(k){ try{ localStorage.removeItem(k); } catch(e){} });
       location.reload();
@@ -4497,7 +4727,7 @@
       render();
       return;
     }
-    running = false; startTimestamp = 0; accumulated = 0; lastLapTotal = 0; laps = [];
+    running = false; startTimestamp = 0; accumulated = 0; lastLapTotal = 0; laps = []; iotFrom = null;
     loadState();
     loadHistory();
     if (fromEvent !== true) reconcileSession();
@@ -4612,13 +4842,103 @@
   } catch(e){}
   document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && dismissTopModal()) e.preventDefault(); });
 
+  // ---------- Contador de Plantão (mesmo site): só sai do aparelho se os plantões daqui já estão na planilha ----------
+  // (mesma conta do app do plantão: linha por laudo, marcas aparadas e assinatura iguais às do script)
+  function plantaoSig(){
+    let hist = [], rem = [];
+    try{ hist = JSON.parse(storeGet('contadorPlantaoHistory_v1') || '[]'); } catch(e){ return null; }
+    try{ rem = JSON.parse(storeGet('contadorPlantaoRemoved_v1') || '[]'); } catch(e){ rem = []; }
+    if (!Array.isArray(hist)) return null;
+    if (!Array.isArray(rem)) rem = [];
+    const row = function(e){
+      return e.ts + '|' + e.tenths + '|' + e.shiftStart + '|' + e.shiftType + '|' + e.shiftBase + '|' +
+        (typeof e.ms === 'number' && isFinite(e.ms) ? e.ms : '') + '|' + (typeof e.extraRate === 'number' && isFinite(e.extraRate) ? e.extraRate : '');
+    };
+    const keys = new Set(hist.map(function(e){ return e ? e.ts + '|' + e.tenths + '|' + e.shiftStart : ''; }));
+    const seen = new Set();
+    let marks = rem.filter(function(k){ if (typeof k !== 'string' || keys.has(k) || seen.has(k)) return false; seen.add(k); return true; });
+    if (marks.length > 5000) marks = marks.slice().sort(function(a, b){ return (parseInt(b, 10) || 0) - (parseInt(a, 10) || 0) || (a < b ? 1 : a > b ? -1 : 0); }).slice(0, 5000);
+    const str = hist.filter(Boolean).map(row).sort().join(';') + '#' + marks.slice().sort().join(';');
+    return hist.length + '-' + hash32(str, 1) + hash32(str, 7);
+  }
+  // a planilha tem exatamente os plantões daqui? (pergunta a ela, não só o que ficou anotado)
+  function plantaoSheetMatches(){
+    const raw = storeGet('contadorPlantaoHistory_v1');
+    if (!raw || raw === '[]') return Promise.resolve(true);
+    let st = null;
+    try{ st = JSON.parse(storeGet('contadorPlantaoSync_v1') || 'null'); } catch(e){}
+    if (!st || !syncCfg) return Promise.resolve(false);
+    const url = syncCfg.url + (syncCfg.url.indexOf('?') === -1 ? '?' : '&') + 'a=meta&d=plantao&k=' + encodeURIComponent(syncCfg.key) + '&_=' + Date.now();
+    return fetch(url, { redirect: 'follow', cache: 'no-store' }).then(function(r){ return r.ok ? r.json() : null; }).then(function(o){
+      return !!o && o.ok === true && o.app === 'contador-plantao' && o.rev === st.rev && o.sig === st.sig && o.sig === plantaoSig();
+    }, function(){ return false; });
+  }
+  function plantaoBlocksLogout(){
+    let st = null, sync = null;
+    try{ st = JSON.parse(storeGet('contadorPlantaoState_v1') || 'null'); } catch(e){}
+    if (st && st.shiftStart) return 'Há um plantão em andamento no Contador de Plantão. Finalize-o lá antes de sair. Nada foi apagado.';
+    const raw = storeGet('contadorPlantaoHistory_v1');
+    if (!raw || raw === '[]') return '';
+    try{ sync = JSON.parse(storeGet('contadorPlantaoSync_v1') || 'null'); } catch(e){}
+    const sig = plantaoSig();
+    if (!sync || !syncCfg || sync.url !== syncCfg.url || !sync.sig || sig === null || sig !== sync.sig){
+      return 'Os plantões deste aparelho ainda não estão todos na planilha. Abra o Contador de Plantão (com internet), espere “Salvo online” e tente sair de novo. Nada foi apagado.';
+    }
+    return '';
+  }
+
+  // ---------- trocar de app (no site): toque no nome, no alto ----------
+  const SWITCH_HINT_KEY = 'laudosAppsTrocaVista_v1';
+  var switchingApp = false; // só pula o aviso de "sair da página" (nunca bloqueia gravações)
+  var SWITCH_TOKEN = 'laudosAppsTroca'; // sessionStorage: troca de app agora há pouco (não pede o PIN de novo)
+  function goOtherApp(){
+    if (isStale()) syncFromStorage();
+    if (pendingHistory.length || saveFailures.size){
+      toast('Há laudos que ainda não consegui gravar neste aparelho. Baixe um backup (Backup → Baixar arquivo) antes de trocar de app.', 'Backup', function(){ backupBtn.click(); }, 10000);
+      return;
+    }
+    saveStateIfNotStale();
+    switchingApp = true;
+    try{ if (!lockScreen.classList.contains('hidden')) sessionStorage.removeItem(SWITCH_TOKEN); else sessionStorage.setItem(SWITCH_TOKEN, String(Date.now())); } catch(e){}
+    location.href = 'plantao.html';
+  }
+  function setupAppSwitch(){
+    if (!ON_SITE) return;
+    const b = document.querySelector('.brand');
+    if (!b) return;
+    b.classList.add('switchable');
+    b.setAttribute('role', 'link');
+    b.setAttribute('tabindex', '0');
+    b.setAttribute('aria-label', 'Abrir o Contador de Plantão');
+    const name = $('brandName');
+    const wrap = document.createElement('span');
+    wrap.className = 'brand-swap';
+    name.parentNode.insertBefore(wrap, name);
+    wrap.appendChild(name);
+    wrap.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5h10M9 2l3 3-3 3M14 11H4M7 8l-3 3 3 3"/></svg>');
+    b.addEventListener('click', goOtherApp);
+    b.addEventListener('keydown', function(e){ if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); goOtherApp(); } });
+  }
+  function maybeSwitchHint(){
+    if (!ON_SITE || storeGet(SWITCH_HINT_KEY)) return;
+    storeSetOptional(SWITCH_HINT_KEY, '1');
+    toast('Novo: o Contador de Plantão agora fica aqui também. Para abrir, toque em CRONÔMETRO, no alto à esquerda.', null, null, 8000);
+  }
+
   // ---------- início ----------
   $('appVersion').textContent = 'Versão ' + APP_VERSION;
   $('lockVersion').textContent = 'Versão ' + APP_VERSION;
   loadPrefs();
   buildValueGrid();
   renderPlace();
+  setupAppSwitch();
   refreshLockUI();
+  // trocou de app nesta mesma aba (já passou pelo PIN): não pede de novo
+  try{
+    const t = Number(sessionStorage.getItem(SWITCH_TOKEN));
+    sessionStorage.removeItem(SWITCH_TOKEN);
+    if (ON_SITE && getSavedPin() && t && Date.now() - t >= 0 && Date.now() - t < 60000) unlockApp();
+  } catch(e){}
   updateClock();
   setInterval(updateClock, 1000);
   syncFromStorage();
@@ -4650,7 +4970,7 @@
     }
     updateWakeLock();
   });
-  window.addEventListener('pageshow', function(e){ if (e.persisted) syncFromStorage(); });
+  window.addEventListener('pageshow', function(e){ if (e.persisted){ switchingApp = false; syncFromStorage(); } }); // voltou (botão Voltar): grava normalmente
   window.addEventListener('pagehide', saveStateIfNotStale);
   window.addEventListener('blur', saveStateIfNotStale);
   // outra aba (ou janela) mudou os dados: atualiza na hora
@@ -4664,7 +4984,7 @@
 
   // avisa antes de sair da página se houver sessão aberta (principalmente em computador)
   window.addEventListener('beforeunload', function(e){
-    if (appLeaving) return;
+    if (appLeaving || switchingApp) return;
     saveStateIfNotStale();
     if (running || laps.length > 0 || accumulated > 0){
       e.preventDefault();
