@@ -520,6 +520,9 @@
   .backup-status.due{ border-color:rgba(224,165,82,.5); }
   .backup-status b.warn{ color:var(--amber); }
   .backup-row{ display:grid; grid-template-columns:1fr; gap:8px; margin-bottom:8px; }
+  .storage-line{ font-size:12px; line-height:1.45; color:var(--muted); margin:-6px 0 12px; }
+  .storage-line b{ color:var(--text); font-weight:600; }
+  .storage-line .warn{ color:var(--amber); font-weight:600; }
   .sync-status{ font-size:13px; line-height:1.45; color:var(--muted); margin-bottom:10px; }
   .sync-status b{ color:var(--text); font-weight:600; }
   .sync-status .ok{ color:var(--accent); font-weight:600; }
@@ -813,6 +816,7 @@
       <button class="btn-close-x" id="backupCloseBtn" aria-label="Fechar">×</button>
     </div>
     <div class="backup-status" id="backupStatus"></div>
+    <div class="storage-line" id="storageLine"></div>
 
     <div id="syncSection" hidden>
       <div class="section-title">Salvar online (planilha do Google)</div>
@@ -1628,10 +1632,96 @@
   }
 
   // cópia automática compacta do histórico, 1 por dia de uso (guarda as 2 mais recentes)
-  function readCopies(){
-    try{ const r = JSON.parse(storeGet(COPIES_KEY) || '[]'); return Array.isArray(r) ? r.filter(function(c){ return c && Array.isArray(c.h); }) : []; }
-    catch(e){ return []; }
+
+  // =====================================================================================
+  // Cópias automáticas no IndexedDB. O localStorage tem uns 5 MB para o site inteiro (Cronômetro e
+  // Plantão juntos) e é onde fica o histórico; as cópias automáticas eram quase metade disso. Agora elas
+  // ficam no IndexedDB (espaço bem maior). Se ele não funcionar aqui, ficam no localStorage como antes.
+  // =====================================================================================
+  var IDB_NAME = 'laudosApps', IDB_STORE = 'copias';
+  var copiesCache = null;   // null = ainda carregando (nenhuma cópia nova é feita antes de carregar)
+  var copiesInIdb = false;
+  function idbDo(mode, fn){
+    return new Promise(function(res, rej){
+      let r;
+      try{ r = indexedDB.open(IDB_NAME, 1); } catch(e){ rej(e); return; }
+      r.onupgradeneeded = function(){ try{ r.result.createObjectStore(IDB_STORE); } catch(e){} };
+      r.onerror = function(){ rej(r.error || new Error('idb')); };
+      r.onblocked = function(){ rej(new Error('idb bloqueado')); };
+      r.onsuccess = function(){
+        const db = r.result;
+        let out, t;
+        try{ t = db.transaction(IDB_STORE, mode); } catch(e){ db.close(); rej(e); return; }
+        const q = fn(t.objectStore(IDB_STORE));
+        if (q) q.onsuccess = function(){ out = q.result; };
+        t.oncomplete = function(){ db.close(); res(out); };
+        t.onerror = t.onabort = function(){ db.close(); rej(t.error || new Error('idb')); };
+      };
+    });
   }
+  function cleanCopies(r){ return Array.isArray(r) ? r.filter(function(c){ return c && Array.isArray(c.h); }) : []; }
+  function readCopiesLS(){ try{ return cleanCopies(JSON.parse(storeGet(COPIES_KEY) || '[]')); } catch(e){ return []; } }
+  function readCopies(){ return copiesCache !== null ? cleanCopies(copiesCache) : readCopiesLS(); }
+  // no máximo 2: a mais nova e, das outras, a maior (se o histórico encolheu muito, pode ter sido um problema)
+  function trimCopies(list){
+    const byDay = {};
+    list.forEach(function(c){ const k = c.day || String(c.ts); if (!byDay[k] || (c.n || 0) > (byDay[k].n || 0)) byDay[k] = c; });
+    const out = Object.keys(byDay).map(function(k){ return byDay[k]; }).sort(function(a, b){ return (b.ts || 0) - (a.ts || 0); });
+    if (out.length <= 2) return out;
+    const rest = out.slice(1).sort(function(a, b){ return (b.n || 0) - (a.n || 0) || (b.ts || 0) - (a.ts || 0); });
+    return [out[0], rest[0]];
+  }
+  function writeCopiesLS(copies){
+    if (!storeSetOptional(COPIES_KEY, JSON.stringify(copies))) storeSetOptional(COPIES_KEY, JSON.stringify(copies.slice(0, 1)));
+  }
+  function writeCopies(copies){
+    copiesCache = copies;
+    if (!copiesInIdb){ writeCopiesLS(copies); return; }
+    idbDo('readwrite', function(st){ st.put(copies, COPIES_KEY); }).catch(function(){
+      copiesInIdb = false; // o IndexedDB falhou: volta para o localStorage
+      writeCopiesLS(copies);
+    });
+  }
+  // ao abrir: carrega as cópias do IndexedDB e passa para lá as que estiverem no localStorage
+  function loadCopies(){
+    if (!('indexedDB' in window)){ copiesCache = readCopiesLS(); return Promise.resolve(); }
+    return idbDo('readonly', function(st){ return st.get(COPIES_KEY); }).then(function(v){
+      const lsRaw = storeGet(COPIES_KEY);
+      const list = trimCopies(cleanCopies(v).concat(lsRaw !== null ? readCopiesLS() : []));
+      return idbDo('readwrite', function(st){ st.put(list, COPIES_KEY); }).then(function(){
+        copiesInIdb = true;
+        copiesCache = list;
+        if (lsRaw !== null) storeRemove(COPIES_KEY); // só depois de gravado lá
+      });
+    }).catch(function(){ copiesInIdb = false; copiesCache = readCopiesLS(); });
+  }
+
+  // espaço usado no localStorage (o do site inteiro: os dois apps), para o aviso no Backup
+  var LS_LIMIT = 5242880; // caracteres (limite do Chrome por site)
+  function storageUse(){
+    let n = 0;
+    try{ for (let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); n += k.length + (localStorage.getItem(k) || '').length; } } catch(e){ return null; }
+    return n;
+  }
+  function storageLine(){
+    const used = storageUse();
+    if (used === null) return '';
+    const pct = used / LS_LIMIT * 100;
+    // quanto tempo ainda cabe, no ritmo de crescimento desde o primeiro laudo daqui
+    let first = Infinity;
+    historyWithPending().forEach(function(e){ if (e && Number.isFinite(e.ts) && e.ts > 0 && e.ts < first) first = e.ts; });
+    let left = '';
+    const months = (Date.now() - first) / (30.4 * 86400000);
+    if (Number.isFinite(first) && months >= 1){
+      const perMonth = used / months, rest = (LS_LIMIT * 0.9 - used) / perMonth;
+      if (rest >= 24) left = ' · no ritmo atual, dá para uns ' + Math.floor(rest / 12) + ' anos';
+      else if (rest >= 1) left = ' · no ritmo atual, dá para uns ' + Math.floor(rest) + ' meses';
+    }
+    const txt = 'Espaço deste navegador: <b>' + (pct < 1 ? 'menos de 1' : Math.round(pct)) + '%</b> usado (os dois apps)' + left + '.';
+    if (pct < 70) return txt;
+    return '<span class="warn">' + txt + '</span> Está enchendo: tudo continua salvo na planilha do Google, mas é hora de guardar os meses antigos só lá (peça essa atualização do app).';
+  }
+
   function copyEntries(c){
     const out = [];
     const m = Array.isArray(c.m) ? c.m : [];
@@ -1646,7 +1736,7 @@
     return out;
   }
   function maybeAutoCopy(){
-    if (!history.length) return;
+    if (!history.length || copiesCache === null) return;
     const today = todayKey();
     let copies = readCopies();
     if (copies.length && copies[0].day === today) return;
@@ -1660,7 +1750,7 @@
     });
     copies.unshift({ day: today, ts: Date.now(), n: flat.length / 5, h: flat, m: m, r: r });
     if (copies.length > 2) copies = [copies[0], (copies[1].n || 0) >= (copies[2].n || 0) ? copies[1] : copies[2]];
-    if (!storeSetOptional(COPIES_KEY, JSON.stringify(copies))) storeSetOptional(COPIES_KEY, JSON.stringify(copies.slice(0, 1)));
+    writeCopies(copies);
   }
 
   // lixeira: o que foi apagado de propósito pode ser recuperado
@@ -3250,6 +3340,7 @@
       (fresh ? '<b class="warn">' + formatInt(fresh) + ' laudo(s) novo(s)</b> desde então.' : 'Todos os laudos estão nele ✓');
     backupStatus.innerHTML = html;
     backupStatus.classList.toggle('due', !!all.length && (!info || fresh > 0));
+    $('storageLine').innerHTML = storageLine();
   }
 
   function readExtrasRaw(){ try{ return JSON.parse(storeGet(EXTRAS_KEY) || 'null'); } catch(e){ return null; } }
@@ -4198,7 +4289,7 @@
   loadExtrasPrefs();
   refreshStartModalBases();
   syncFromStorage();
-  maybeAutoCopy();
+  loadCopies().then(function(){ maybeAutoCopy(); if (backupModal.classList.contains('open')) renderSafetyList(); });
   renderSyncStatus();
   if (syncOn()) scheduleSync(2000);
   // 1ª vez do Contador no site: os plantões antigos estão no arquivo do celular — explica como trazer

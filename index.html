@@ -825,6 +825,9 @@
   .backup-status.due{ border-color:rgba(224,165,82,.5); }
   .backup-status b.warn{ color:var(--amber); }
   .backup-row{ display:grid; grid-template-columns:1fr; gap:8px; margin-bottom:8px; }
+  .storage-line{ font-size:12px; line-height:1.45; color:var(--muted); margin:-6px 0 12px; }
+  .storage-line b{ color:var(--text); font-weight:600; }
+  .storage-line .warn{ color:var(--amber); font-weight:600; }
   .backup-row.two{ grid-template-columns:1fr 1fr; }
   .backup-row button{ height:46px; padding:0 10px; font-size:14px; }
   .backup-textarea{
@@ -889,6 +892,11 @@
   .chip-val.fixed{ padding-right:12px; opacity:.7; }
   .chip-val button{ background:transparent; color:var(--muted); width:34px; height:34px; padding:0; font-size:18px; border-radius:6px; }
   .add-row{ display:flex; gap:8px; }
+  .link-inline{ background:none; border:none; color:var(--accent); font:inherit; font-weight:600; text-decoration:underline; text-underline-offset:2px; padding:4px 4px; margin:-4px 0; cursor:pointer; }
+  .goal-min-grid{ display:grid; grid-template-columns:auto 1fr 1fr; gap:6px 8px; align-items:center; margin-bottom:6px; }
+  .goal-min-grid .gh{ font-size:11px; color:var(--muted); text-align:center; font-weight:600; }
+  .goal-min-grid .gl{ font-size:13px; color:var(--text); font-weight:600; padding-right:4px; }
+  .goal-min-grid .text-input{ height:42px; text-align:center; font-family:'IBM Plex Mono', monospace; font-size:14px; padding:0 6px; }
   .text-input{
     flex:1; min-width:0; width:100%;
     background:var(--panel-2); border:1px solid var(--line-2); border-radius:8px;
@@ -1108,6 +1116,7 @@
       <button class="btn-close-x" id="backupCloseBtn" aria-label="Fechar">×</button>
     </div>
     <div class="backup-status" id="backupStatus"></div>
+    <div class="storage-line" id="storageLine"></div>
 
     <div class="section-title">Salvar online (planilha do Google)</div>
     <div class="sync-status" id="syncStatus"></div>
@@ -1189,12 +1198,20 @@
     </label>
     <div class="divider"></div>
     <div class="section-title">Metas</div>
-    <label class="field-label" for="goalRateInput">Ritmo — pontos por hora</label>
+    <label class="field-label" for="goalRateInput">Ritmo na Rede D’Or — pontos por hora</label>
     <div class="add-row">
       <input class="text-input" id="goalRateInput" inputmode="decimal" placeholder="ex.: 10" aria-label="Meta de pontos por hora">
       <button class="btn-modal-cancel" id="goalRateSuggest" hidden>Usar média</button>
     </div>
     <div class="modal-hint" id="goalRateHint"></div>
+    <div class="field-label" style="margin-top:14px">Tempo por laudo nos outros lugares (vazio = sua média)</div>
+    <div class="goal-min-grid" id="goalMinGrid">
+      <span></span><span class="gh">TC</span><span class="gh">RM</span>
+      <span class="gl">JCI</span><input class="text-input" data-cls="jci|TC" inputmode="decimal" aria-label="JCI TC: minutos por laudo"><input class="text-input" data-cls="jci|RM" inputmode="decimal" aria-label="JCI RM: minutos por laudo">
+      <span class="gl">INRAD</span><input class="text-input" data-cls="inrad|TC" inputmode="decimal" aria-label="INRAD TC: minutos por laudo"><input class="text-input" data-cls="inrad|RM" inputmode="decimal" aria-label="INRAD RM: minutos por laudo">
+      <span class="gl">Eden</span><input class="text-input" data-cls="eden|TC" inputmode="decimal" aria-label="Eden TC: minutos por laudo"><input class="text-input" data-cls="eden|RM" inputmode="decimal" aria-label="Eden RM: minutos por laudo">
+    </div>
+    <div class="modal-hint">Em minutos (ex.: 15 ou 12:30). A barra do laudo atual e a diferença de cada laudo usam o tempo do lugar e do tipo.</div>
     <label class="field-label" for="goalDayInput" style="margin-top:14px">Pontos no dia</label>
     <input class="text-input" id="goalDayInput" inputmode="decimal" placeholder="ex.: 60 (vazio = sem meta)" aria-label="Meta de pontos no dia">
     <div class="modal-error" id="goalsError"></div>
@@ -1249,6 +1266,15 @@
       <button class="btn-close-x" id="lapEditCloseBtn" aria-label="Fechar">×</button>
     </div>
     <div class="modal-sub" id="lapEditSub"></div>
+    <div id="lapTimeBlock">
+      <div class="section-title">Corrigir o tempo</div>
+      <div class="add-row">
+        <input class="text-input" id="lapTimeInput" inputmode="decimal" autocomplete="off" placeholder="ex.: 6:30 ou +5" aria-label="Tempo real deste laudo (min:seg ou minutos; +5 soma, -2 tira)">
+        <button class="btn-accent" id="lapTimeBtn">Salvar</button>
+      </div>
+      <div class="time-preview" id="lapTimePreview" aria-live="polite"></div>
+      <div class="modal-error" id="lapTimeError"></div>
+    </div>
     <div class="section-title">Corrigir local, pontuação ou tipo</div>
     <div id="lapEditValues"></div>
     <div class="divider"></div>
@@ -1286,7 +1312,7 @@
   const REMOVED_KEY = 'cronometroLaudosRemoved_v1';
   const RESCUE_KEY = 'cronometroLaudosRescue_v1';
 
-  const APP_VERSION = '19 · 12/12/2026'; // aparece em Ajustes e na tela do PIN: mostra qual cópia do arquivo está aberta
+  const APP_VERSION = '20 · 12/12/2026'; // aparece em Ajustes e na tela do PIN: mostra qual cópia do arquivo está aberta
   const $ = function(id){ return document.getElementById(id); };
 
   // ---------- referências da tela ----------
@@ -1323,6 +1349,7 @@
   const adjustCutBlock = $('adjustCutBlock');
   const lapEditModal = $('lapEditModal'), lapEditTitle = $('lapEditTitle'), lapEditSub = $('lapEditSub');
   const lapEditValues = $('lapEditValues'), lapDeleteBtn = $('lapDeleteBtn'), lapDeleteHint = $('lapDeleteHint');
+  const lapTimeBlock = $('lapTimeBlock'), lapTimeInput = $('lapTimeInput'), lapTimeBtn = $('lapTimeBtn'), lapTimePreview = $('lapTimePreview'), lapTimeError = $('lapTimeError');
   const goalRateInput = $('goalRateInput'), goalRateSuggest = $('goalRateSuggest'), goalRateHint = $('goalRateHint');
   const goalDayInput = $('goalDayInput'), goalsError = $('goalsError');
   const placeSeg = $('placeSeg'), scoreDor = $('scoreDor'), scoreMod = $('scoreMod'), modValTC = $('modValTC'), modValRM = $('modValRM');
@@ -1375,7 +1402,7 @@
   // TC/RM, mas cada exame soma 1,0 ponto nos totais (pontos, pts/h, meta) — mesmo registros antigos com outro valor.
   function centsOf(e){ return isModality(placeOf(e)) ? 100 : Math.round((Number(e.value) || 0) * 100); }
   function defaultPlaceVals(){ return { jci: { TC: 1, RM: 1 }, inrad: { TC: 1, RM: 1 }, eden: { TC: 1, RM: 1, RX: 1 }, ensino: { TC: 1, RM: 1 } }; }
-  let prefs = { wake: true, vibrate: true, values: DEFAULT_VALUES.slice(), goalRate: null, goalDay: null, goalDayHit: '', place: 'dor', placeVals: defaultPlaceVals() };
+  let prefs = { wake: true, vibrate: true, values: DEFAULT_VALUES.slice(), goalRate: null, goalDay: null, goalDayHit: '', place: 'dor', placeVals: defaultPlaceVals(), goalMin: {} };
 
   const MIN_VALID_TS = Date.UTC(2020, 0, 1);
   const LONG_LAP_MS = 20 * 60000;       // "laudo longo": a partir de 20 min (e 3x a média)
@@ -1696,6 +1723,7 @@
         if (Array.isArray(o.values)) prefs.values = sanitizeValues(o.values);
         prefs.goalRate = validGoal(o.goalRate, 100);
         prefs.goalDay = validGoal(o.goalDay, 2000);
+        prefs.goalMin = sanitizeGoalMin(o.goalMin);
         if (typeof o.goalDayHit === 'string') prefs.goalDayHit = o.goalDayHit;
       }
     } catch(e){}
@@ -1930,11 +1958,97 @@
     return res;
   }
 
-  // cópia automática compacta do histórico, 1 por dia de uso (guarda as 2 mais recentes)
-  function readCopies(){
-    try{ const r = JSON.parse(storeGet(COPIES_KEY) || '[]'); return Array.isArray(r) ? r.filter(function(c){ return c && Array.isArray(c.h); }) : []; }
-    catch(e){ return []; }
+
+  // =====================================================================================
+  // Cópias automáticas no IndexedDB. O localStorage tem uns 5 MB para o site inteiro (Cronômetro e
+  // Plantão juntos) e é onde fica o histórico; as cópias automáticas eram quase metade disso. Agora elas
+  // ficam no IndexedDB (espaço bem maior). Se ele não funcionar aqui, ficam no localStorage como antes.
+  // =====================================================================================
+  var IDB_NAME = 'laudosApps', IDB_STORE = 'copias';
+  var copiesCache = null;   // null = ainda carregando (nenhuma cópia nova é feita antes de carregar)
+  var copiesInIdb = false;
+  function idbDo(mode, fn){
+    return new Promise(function(res, rej){
+      let r;
+      try{ r = indexedDB.open(IDB_NAME, 1); } catch(e){ rej(e); return; }
+      r.onupgradeneeded = function(){ try{ r.result.createObjectStore(IDB_STORE); } catch(e){} };
+      r.onerror = function(){ rej(r.error || new Error('idb')); };
+      r.onblocked = function(){ rej(new Error('idb bloqueado')); };
+      r.onsuccess = function(){
+        const db = r.result;
+        let out, t;
+        try{ t = db.transaction(IDB_STORE, mode); } catch(e){ db.close(); rej(e); return; }
+        const q = fn(t.objectStore(IDB_STORE));
+        if (q) q.onsuccess = function(){ out = q.result; };
+        t.oncomplete = function(){ db.close(); res(out); };
+        t.onerror = t.onabort = function(){ db.close(); rej(t.error || new Error('idb')); };
+      };
+    });
   }
+  function cleanCopies(r){ return Array.isArray(r) ? r.filter(function(c){ return c && Array.isArray(c.h); }) : []; }
+  function readCopiesLS(){ try{ return cleanCopies(JSON.parse(storeGet(COPIES_KEY) || '[]')); } catch(e){ return []; } }
+  function readCopies(){ return copiesCache !== null ? cleanCopies(copiesCache) : readCopiesLS(); }
+  // no máximo 2: a mais nova e, das outras, a maior (se o histórico encolheu muito, pode ter sido um problema)
+  function trimCopies(list){
+    const byDay = {};
+    list.forEach(function(c){ const k = c.day || String(c.ts); if (!byDay[k] || (c.n || 0) > (byDay[k].n || 0)) byDay[k] = c; });
+    const out = Object.keys(byDay).map(function(k){ return byDay[k]; }).sort(function(a, b){ return (b.ts || 0) - (a.ts || 0); });
+    if (out.length <= 2) return out;
+    const rest = out.slice(1).sort(function(a, b){ return (b.n || 0) - (a.n || 0) || (b.ts || 0) - (a.ts || 0); });
+    return [out[0], rest[0]];
+  }
+  function writeCopiesLS(copies){
+    if (!storeSetOptional(COPIES_KEY, JSON.stringify(copies))) storeSetOptional(COPIES_KEY, JSON.stringify(copies.slice(0, 1)));
+  }
+  function writeCopies(copies){
+    copiesCache = copies;
+    if (!copiesInIdb){ writeCopiesLS(copies); return; }
+    idbDo('readwrite', function(st){ st.put(copies, COPIES_KEY); }).catch(function(){
+      copiesInIdb = false; // o IndexedDB falhou: volta para o localStorage
+      writeCopiesLS(copies);
+    });
+  }
+  // ao abrir: carrega as cópias do IndexedDB e passa para lá as que estiverem no localStorage
+  function loadCopies(){
+    if (!('indexedDB' in window)){ copiesCache = readCopiesLS(); return Promise.resolve(); }
+    return idbDo('readonly', function(st){ return st.get(COPIES_KEY); }).then(function(v){
+      const lsRaw = storeGet(COPIES_KEY);
+      const list = trimCopies(cleanCopies(v).concat(lsRaw !== null ? readCopiesLS() : []));
+      return idbDo('readwrite', function(st){ st.put(list, COPIES_KEY); }).then(function(){
+        copiesInIdb = true;
+        copiesCache = list;
+        if (lsRaw !== null) storeRemove(COPIES_KEY); // só depois de gravado lá
+      });
+    }).catch(function(){ copiesInIdb = false; copiesCache = readCopiesLS(); });
+  }
+
+  // espaço usado no localStorage (o do site inteiro: os dois apps), para o aviso no Backup
+  var LS_LIMIT = 5242880; // caracteres (limite do Chrome por site)
+  function storageUse(){
+    let n = 0;
+    try{ for (let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); n += k.length + (localStorage.getItem(k) || '').length; } } catch(e){ return null; }
+    return n;
+  }
+  function storageLine(){
+    const used = storageUse();
+    if (used === null) return '';
+    const pct = used / LS_LIMIT * 100;
+    // quanto tempo ainda cabe, no ritmo de crescimento desde o primeiro laudo daqui
+    let first = Infinity;
+    historyWithPending().forEach(function(e){ if (e && Number.isFinite(e.ts) && e.ts > 0 && e.ts < first) first = e.ts; });
+    let left = '';
+    const months = (Date.now() - first) / (30.4 * 86400000);
+    if (Number.isFinite(first) && months >= 1){
+      const perMonth = used / months, rest = (LS_LIMIT * 0.9 - used) / perMonth;
+      if (rest >= 24) left = ' · no ritmo atual, dá para uns ' + Math.floor(rest / 12) + ' anos';
+      else if (rest >= 1) left = ' · no ritmo atual, dá para uns ' + Math.floor(rest) + ' meses';
+    }
+    const txt = 'Espaço deste navegador: <b>' + (pct < 1 ? 'menos de 1' : Math.round(pct)) + '%</b> usado (os dois apps)' + left + '.';
+    if (pct < 70) return txt;
+    return '<span class="warn">' + txt + '</span> Está enchendo: tudo continua salvo na planilha do Google, mas é hora de guardar os meses antigos só lá (peça essa atualização do app).';
+  }
+
+  // cópia automática compacta do histórico, 1 por dia de uso (guarda as 2 mais recentes)
   // código do local/tipo nas cópias: 0 indefinido, 1 JCI TC, 2 JCI RM, 3 INRAD TC, 4 INRAD RM,
   // 5 JCI sem tipo, 6 INRAD sem tipo, 7 Rede D'Or, 8 Eden TC, 9 Eden RM, 10 Eden RX, 11 Eden sem tipo,
   // 12 Ensino TC, 13 Ensino RM, 14 Ensino sem tipo (códigos novos: cópias antigas continuam valendo)
@@ -1958,7 +2072,7 @@
   }
   // refresh = true (ao zerar a sessão): se a cópia de hoje já existe, é atualizada com os laudos feitos desde então
   function maybeAutoCopy(refresh){
-    if (!history.length) return;
+    if (!history.length || copiesCache === null) return;
     const today = todayKey();
     let copies = readCopies();
     const hasToday = copies.length > 0 && copies[0].day === today;
@@ -1974,7 +2088,7 @@
       // se o histórico encolheu muito, mantém a cópia maior (pode ter sido um problema, não uma limpeza)
       if (copies.length > 2) copies = [copies[0], (copies[1].n || 0) >= (copies[2].n || 0) ? copies[1] : copies[2]];
     }
-    if (!storeSetOptional(COPIES_KEY, JSON.stringify(copies))) storeSetOptional(COPIES_KEY, JSON.stringify(copies.slice(0, 1)));
+    writeCopies(copies);
   }
 
   // lixeira: o que foi apagado de propósito pode ser recuperado
@@ -2051,19 +2165,62 @@
     ratePerHour.textContent = formatRate(nT / hours);
     const pr = pointRate(total);
     const ptsRate = pr.rate;
-    const ref = (pace.kind === 'meta' || pace.kind === 'media7') ? pace.rate : 0;
+    const tl = timedLaps();
+    const onlyDor = tl.every(function(l){ return paceClass(l) === 'dor'; });
+    const ref = onlyDor && (pace.kind === 'meta' || pace.kind === 'media7') ? pace.rate : 0;
     ratePointsHour.innerHTML = formatPoints(ptsRate) + (ref ? '<small>/' + fmtRateRef(ref) + '</small>' : '');
-    ratePointsHour.classList.toggle('good', !!ref && pr.n >= 3 && ptsRate >= ref);
-    ratePointsHour.classList.toggle('low', !!ref && pr.n >= 3 && ptsRate < ref * 0.9);
+    // cor: soma dos tempos-alvo (de cada lugar) contra o tempo que os laudos levaram
+    let tgt = 0, ms = 0, n = 0;
+    tl.forEach(function(l){
+      const c = paceClass(l), t = lapTarget(l);
+      // comparar a sessão com a média dela mesma não diz nada: só conta alvo de meta ou de média de dias anteriores
+      const ok = t > 0 && (c === 'dor' ? pace.kind !== 'sessao' : !!pace.cls[c] && pace.cls[c].kind !== 'sessao');
+      if (ok){ tgt += t; ms += l.lapMs || 0; n++; }
+    });
+    const eff = n >= 3 && ms > 0 ? tgt / ms : 0;
+    ratePointsHour.classList.toggle('good', eff > 0 && eff >= 1);
+    ratePointsHour.classList.toggle('low', eff > 0 && eff < 0.9);
   }
   // =====================================================================================
-  // Ritmo: tempo-alvo por ponto = meta de pontos/hora (Ajustes), ou sua média dos últimos
-  // 7 dias trabalhados, ou — sem nenhuma das duas — a média da própria sessão.
+  // Ritmo, por lugar. Rede D'Or (e laudos sem local): tempo-alvo por ponto = meta de pontos/hora
+  // (Ajustes), ou sua média dos últimos 7 dias trabalhados na D'Or, ou a média da própria sessão.
+  // JCI, INRAD e Eden: tempo-alvo por laudo de cada tipo (TC/RM) = o que você puser em Ajustes, ou
+  // sua média dos últimos 60 dias naquele lugar e tipo, ou a média da sessão.
   // Aparece na barra do laudo atual e na diferença de cada laudo da lista.
   // =====================================================================================
   const BATCH_MS = 10000; // laudos lançados em sequência rápida (< 10 s) contam junto com o anterior ("lote")
-  let pace = { rate: 0, kind: 'none', budget: 0, expected: 1 };
+  let pace = { rate: 0, kind: 'none', budget: 0, expected: 1, cls: {} };
   let recentCache = { key: '', rate: 0 };
+  let classCache = { key: '', map: {} };
+  const GOAL_CLASSES = ['jci|TC', 'jci|RM', 'inrad|TC', 'inrad|RM', 'eden|TC', 'eden|RM'];
+  function sanitizeGoalMin(o){
+    const out = {};
+    if (!o || typeof o !== 'object') return out;
+    GOAL_CLASSES.forEach(function(c){ const v = Number(o[c]); if (Number.isFinite(v) && v >= 30000 && v <= 2 * 3600000) out[c] = Math.round(v / 1000) * 1000; });
+    return out;
+  }
+  // classe de ritmo de um laudo: "dor" (pontos) ou "lugar|tipo" (por laudo)
+  function paceClass(e){ const pl = placeOf(e); return isModality(pl) ? pl + '|' + (kindOf(e) || '?') : 'dor'; }
+  // média por laudo de cada lugar/tipo nos últimos 60 dias antes de hoje (5+ laudos; sem os esquecidos de 1 h ou mais)
+  function recentClassAvg(){
+    const all = historyWithPending();
+    const key = todayKey() + '|' + all.length;
+    if (classCache.key === key) return classCache.map;
+    const startToday = new Date(); startToday.setHours(0, 0, 0, 0);
+    const t0 = startToday.getTime(), oldest = t0 - 60 * 86400000;
+    const acc = {};
+    all.forEach(function(e){
+      if (!isValidEntry(e) || e.ts >= t0 || e.ts < oldest || !isTimed(e)) return;
+      const c = paceClass(e);
+      if (c === 'dor' || !(e.lapMs < 3600000)) return;
+      const a = acc[c] = acc[c] || { n: 0, ms: 0 };
+      a.n++; a.ms += e.lapMs;
+    });
+    const map = {};
+    Object.keys(acc).forEach(function(c){ if (acc[c].n >= 5) map[c] = { ms: acc[c].ms / acc[c].n, n: acc[c].n }; });
+    classCache = { key: key, map: map };
+    return map;
+  }
 
   // pontos por hora de laudo nos últimos 7 dias trabalhados antes de hoje (só dias com 10+ laudos)
   function recentRate(){
@@ -2075,6 +2232,7 @@
     const days = {};
     all.forEach(function(e){
       if (!isValidEntry(e) || e.ts >= t0 || e.ts < oldest || !isTimed(e)) return; // ensino não entra na sua velocidade
+      if (paceClass(e) !== 'dor') return; // os outros lugares têm o tempo deles, por laudo
       const k = dateKeyFromTs(e.ts);
       const d = days[k] = days[k] || { n: 0, cents: 0, ms: 0 };
       d.n++; d.cents += centsOf(e); d.ms += e.lapMs;
@@ -2087,25 +2245,58 @@
     return rate;
   }
   function computePace(){
+    const dorLaps = timedLaps().filter(function(l){ return paceClass(l) === 'dor'; });
+    const dorPts = dorLaps.reduce(function(a, l){ return a + centsOf(l); }, 0) / 100;
     let rate = 0, kind = 'none';
     if (prefs.goalRate > 0){ rate = prefs.goalRate; kind = 'meta'; }
     else {
       const r = recentRate();
       if (r > 0){ rate = r; kind = 'media7'; }
       else {
-        const tl = timedLaps();
-        const pts = timedPoints();
-        const ms = tl.reduce(function(a, l){ return a + (l.lapMs || 0); }, 0);
-        if (tl.length >= 3 && pts > 0 && ms > 0){ rate = pts / (ms / 3600000); kind = 'sessao'; }
+        const ms = dorLaps.reduce(function(a, l){ return a + (l.lapMs || 0); }, 0);
+        if (dorLaps.length >= 3 && dorPts > 0 && ms > 0){ rate = dorPts / (ms / 3600000); kind = 'sessao'; }
       }
     }
-    // valor esperado do laudo atual: média de pontos por laudo da sessão (1,0 enquanto não há 3 laudos)
-    const nTimed = timedLaps().length;
-    const expected = nTimed >= 3 ? Math.max(0.1, timedPoints() / nTimed) : 1;
-    pace = { rate: rate, kind: kind, budget: rate > 0 ? 3600000 / rate : 0, expected: expected };
+    // valor esperado do laudo atual na D'Or: média de pontos por laudo da sessão (1,0 enquanto não há 3 laudos)
+    const expected = dorLaps.length >= 3 ? Math.max(0.1, dorPts / dorLaps.length) : 1;
+    // outros lugares: por laudo de cada tipo
+    const rec = recentClassAvg(), cls = {};
+    Object.keys(KINDS_BY_PLACE).forEach(function(pl){
+      if (pl === 'ensino') return;
+      KINDS_BY_PLACE[pl].forEach(function(k){
+        const c = pl + '|' + k;
+        if (prefs.goalMin && prefs.goalMin[c] > 0){ cls[c] = { ms: prefs.goalMin[c], kind: 'meta' }; return; }
+        if (rec[c]){ cls[c] = { ms: rec[c].ms, kind: 'media', n: rec[c].n }; return; }
+        const sl = laps.filter(function(l){ return isTimed(l) && paceClass(l) === c; });
+        if (sl.length >= 3){ cls[c] = { ms: sl.reduce(function(a, l){ return a + (l.lapMs || 0); }, 0) / sl.length, kind: 'sessao' }; }
+      });
+    });
+    pace = { rate: rate, kind: kind, budget: rate > 0 ? 3600000 / rate : 0, expected: expected, cls: cls };
+  }
+  // tempo-alvo de um laudo já registrado (0 = sem referência)
+  function lapTarget(l){
+    const c = paceClass(l);
+    if (c === 'dor') return pace.budget ? pace.budget * centsOf(l) / 100 : 0;
+    return pace.cls[c] ? pace.cls[c].ms : 0;
+  }
+  // classe do laudo em andamento: o lugar escolhido; o tipo (TC/RM) ainda não se sabe, então vale o do
+  // último laudo daquele lugar na sessão (ou o mais comum nos últimos 60 dias)
+  function currentClass(){
+    const pl = prefs.place;
+    if (!isModality(pl) || pl === 'ensino') return 'dor';
+    for (let i = laps.length - 1; i >= 0; i--){ if (placeOf(laps[i]) === pl && kindOf(laps[i])) return pl + '|' + kindOf(laps[i]); }
+    const rec = recentClassAvg();
+    let best = null;
+    KINDS_BY_PLACE[pl].forEach(function(k){ const r = rec[pl + '|' + k]; if (r && (!best || r.n > best.n)) best = { k: k, n: r.n }; });
+    return pl + '|' + (best ? best.k : KINDS_BY_PLACE[pl][0]);
   }
   // tempo-alvo do laudo atual (ou a média simples, se ainda não há referência)
-  function currentTarget(){ return pace.budget ? pace.budget * pace.expected : currentAvgMs; }
+  function currentTarget(){
+    if (iotMode()) return 0;
+    const c = currentClass();
+    if (c === 'dor') return pace.budget ? pace.budget * pace.expected : currentAvgMs;
+    return pace.cls[c] ? pace.cls[c].ms : 0;
+  }
   function fmtRateRef(r){ const x = Math.round(r * 10) / 10; return Number.isInteger(x) ? String(x) : x.toFixed(1).replace('.', ','); }
   function fmtGoal(v){ return Number.isInteger(v) ? String(v) : formatPoints(v); }
   function formatDelta(ms){
@@ -2125,8 +2316,10 @@
       else groups.push({ start: i, end: i, ms: ms, pts: pts });
     });
     groups.forEach(function(g){
-      g.delta = pace.budget ? g.ms - g.pts * pace.budget : null;
-      g.r = (pace.budget && g.pts > 0) ? (g.ms / g.pts) / pace.budget : null;
+      let tgt = 0, all = true;
+      for (let k = g.start; k <= g.end; k++){ if (!isTimed(laps[k])) continue; const t = lapTarget(laps[k]); if (t > 0) tgt += t; else all = false; }
+      g.delta = all && tgt > 0 ? g.ms - tgt : null;
+      g.r = all && tgt > 0 ? g.ms / tgt : null;
     });
     return groups;
   }
@@ -2137,7 +2330,7 @@
       paceBar.style.width = (Math.min(ratio, 1) * 100).toFixed(1) + '%';
       paceBar.classList.toggle('over', ratio > 1);
       // números em âmbar só quando bem acima do alvo (1,5x), pra não virar alarme constante
-      displayEl.classList.toggle('over', running && (pace.budget > 0 || laps.length >= 3) && ratio > 1.5);
+      displayEl.classList.toggle('over', running && (pace.budget > 0 || currentClass() !== 'dor' || laps.length >= 3) && ratio > 1.5);
     } else {
       paceBar.style.width = '0%';
       paceBar.classList.remove('over');
@@ -2543,9 +2736,15 @@
       heroAvg.textContent = '--:--';
     }
     computePace();
-    if (pace.kind === 'meta' || pace.kind === 'media7'){
+    const cc = currentClass();
+    if (cc !== 'dor'){
+      const t = pace.cls[cc], kk = cc.split('|')[1], plName = PLACES[cc.split('|')[0]].name;
+      paceLabel.innerHTML = t ? 'alvo ' + esc(kk) + ' <b>' + formatMinSec(t.ms) + '</b>' : esc(kk) + ' <b>--:--</b>';
+      paceLabel.title = !t ? plName + ' ' + kk + ': ainda sem média (aparece depois de alguns laudos)' : t.kind === 'meta' ? 'Meta ' + plName + ' ' + kk + ': ' + formatMinSec(t.ms) + ' por laudo' :
+        t.kind === 'media' ? plName + ' ' + kk + ': sua média dos últimos 60 dias (' + t.n + ' laudos)' : plName + ' ' + kk + ': média desta sessão';
+    } else if (pace.kind === 'meta' || pace.kind === 'media7'){
       paceLabel.innerHTML = 'alvo <b>' + formatMinSec(currentTarget()) + '</b>';
-      paceLabel.title = pace.kind === 'meta' ? 'Meta de ' + fmtRateRef(pace.rate) + ' pontos/hora' : 'Sua média dos últimos 7 dias: ' + fmtRateRef(pace.rate) + ' pontos/hora';
+      paceLabel.title = pace.kind === 'meta' ? 'Meta de ' + fmtRateRef(pace.rate) + ' pontos/hora' : 'Sua média dos últimos 7 dias na D’Or: ' + fmtRateRef(pace.rate) + ' pontos/hora';
     } else {
       paceLabel.innerHTML = 'média <b>' + (tl.length ? formatMinSec(currentAvgMs) : '--:--') + '</b>';
       paceLabel.title = '';
@@ -2634,7 +2833,7 @@
     undoBtn.disabled = laps.length === 0;
     const groups = lapGroups();
     if (!laps.length){
-      lapList.innerHTML = '<div class="laps-empty">Nenhum laudo nesta sessão ainda.<br>Depois, toque num laudo da lista para corrigir o local, a pontuação ou excluir.</div>';
+      lapList.innerHTML = '<div class="laps-empty">Nenhum laudo nesta sessão ainda.<br>Depois, toque num laudo da lista para corrigir o tempo, o local, a pontuação ou excluir.</div>';
       return;
     }
     // cada laudo sabe a que grupo pertence (o 1º do grupo mostra a diferença; os do lote, "lote")
@@ -2651,7 +2850,7 @@
       let slow = false, dl = '', dlClass = '';
       if (untimed){
         slow = false;
-      } else if (pace.budget){
+      } else if (g && (g.delta !== null || !head)){
         slow = head && g.r !== null && g.r > 1.5;
         if (head && g.delta !== null){ dl = formatDelta(g.delta); dlClass = g.delta <= 0 ? 'ok' : 'over'; }
         else if (!head){ dl = 'lote'; dlClass = 'lote'; }
@@ -2875,7 +3074,7 @@
     lapEditTitle.textContent = (timed ? 'Laudo #' : 'Exame #') + (i + 1);
     const when = Number.isFinite(lap.ts) && lap.ts ? ' · ' + (timed ? 'finalizado' : 'registrado') + ' às ' + formatHourMin(lap.ts) : '';
     lapEditSub.innerHTML = timed
-      ? 'Tempo <b>' + formatMinSec(lap.lapMs || 0) + '</b>' + when + ' · <b>' + esc(lapScoreText(lap)) + '</b>' + (pl === 'indef' ? '<br>Escolha abaixo onde ele foi feito.' : '')
+      ? 'Tempo <b>' + formatMinSec(lap.lapMs || 0) + '</b> <button type="button" class="link-inline" id="lapTimeOpen">corrigir</button>' + when + ' · <b>' + esc(lapScoreText(lap)) + '</b>' + (pl === 'indef' ? '<br>Escolha abaixo onde ele foi feito.' : '')
       : 'Exame do IOT · <b>' + esc(k || '?') + '</b>' + when + ' · sem tempo por exame' +
         (lap.lapMs > 0 ? '<br>Se você mudar para outro local, os ' + formatDur(lap.lapMs) + ' desde o marco anterior viram o tempo do laudo.' : '');
     // TC/RM de um local, numa linha: [local] [TC] [RM]. Mesmo local e tipo = mantém o valor que o laudo já tem.
@@ -2897,10 +3096,101 @@
       '<div class="edit-places">' + ['jci', 'inrad', 'eden', 'ensino'].map(placeRow).join('') + '</div>';
     lapDeleteBtn.textContent = timed ? 'Excluir este laudo' : 'Excluir este exame';
     lapDeleteBtn.classList.remove('armed');
+    lapTimeBlock.hidden = true; // abre no "corrigir" ao lado do tempo (exame do IOT não tem tempo próprio)
+    lapTimeInput.value = ''; lapTimePreview.textContent = ''; lapTimeError.textContent = '';
     lapDeleteHint.textContent = removalHint(i);
     lapEditModal.classList.add('open');
   }
   function closeLapEdit(){ lapEditModal.classList.remove('open'); deleteArmed = false; }
+  // o laudo i não pode ter começado antes do laudo anterior (da sessão ou, para o 1º, do histórico)
+  function lapMaxMs(i){
+    const lap = laps[i];
+    const t = Number(lap && lap.ts);
+    let prev = i > 0 ? Number(laps[i - 1].ts) : NaN;
+    if (!(i > 0) && Number.isFinite(t)){
+      historyWithPending().forEach(function(e){ if (e && Number.isFinite(e.ts) && e.ts < t && e.ts !== t && !(e.ts <= prev)) prev = e.ts; });
+    }
+    const cap = FORGOT_MS - 1000;
+    if (Number.isFinite(t) && Number.isFinite(prev) && prev < t && t - prev >= (lap.lapMs || 0)) return { max: Math.min(t - prev, cap), ref: prev };
+    return { max: cap, ref: null };
+  }
+  function lapTimeTarget(i){
+    const sp = parseAdjustInput(lapTimeInput.value);
+    if (!sp) return NaN;
+    const cur = laps[i] ? (laps[i].lapMs || 0) : 0;
+    return sp.rel > 0 ? cur + sp.ms : (sp.rel < 0 ? cur - sp.ms : sp.ms);
+  }
+  lapTimeInput.addEventListener('input', function(){
+    lapTimeError.textContent = '';
+    const i = editIndex, lap = laps[i];
+    const tgt = lap ? lapTimeTarget(i) : NaN;
+    if (!lapTimeInput.value.trim() || !Number.isFinite(tgt) || tgt < 0){ lapTimePreview.textContent = ''; return; }
+    const d = tgt - (lap.lapMs || 0);
+    lapTimePreview.textContent = 'Fica ' + formatMinSec(tgt) + (Math.abs(d) >= 1000 ? ' (' + (d > 0 ? '+' : '\u2212') + formatMinSec(Math.abs(d)) + ')' : '');
+  });
+  lapTimeInput.addEventListener('keydown', function(e){ if (e.key === 'Enter'){ e.preventDefault(); lapTimeBtn.click(); } });
+  lapEditSub.addEventListener('click', function(e){
+    if (!e.target.closest('#lapTimeOpen')) return;
+    lapTimeBlock.hidden = false;
+    lapTimeInput.focus();
+  });
+  lapTimeBtn.addEventListener('click', function(){
+    const i0 = editIndex;
+    if (!laps[i0]) return;
+    const ms = lapTimeTarget(i0);
+    if (!Number.isFinite(ms)){ lapTimeError.textContent = 'Digite um tempo válido (ex.: 6:30, 6,5, +5 ou -2).'; return; }
+    if (ms < 1000){ lapTimeError.textContent = 'O laudo precisa ter pelo menos 1 segundo (para tirar o laudo, use Excluir).'; return; }
+    const i = editTarget();
+    if (i < 0) return;
+    const old = laps[i].lapMs || 0;
+    if (Math.abs(ms - old) < 1000){ lapTimeError.textContent = 'O laudo já está com ' + formatMinSec(old) + '.'; return; }
+    const lim = lapMaxMs(i);
+    if (ms > lim.max + 999){
+      lapTimeError.textContent = lim.ref !== null
+        ? 'No máximo ' + formatMinSec(lim.max) + ': o laudo anterior foi registrado às ' + formatHourMin(lim.ref) + '.'
+        : 'Tempo grande demais para um laudo só (máximo ' + formatDur(lim.max) + ').';
+      return;
+    }
+    const ch = setLapTime(i, Math.min(ms, lim.max));
+    closeLapEdit();
+    if (!ch){ toast('Não foi possível salvar (armazenamento cheio ou bloqueado). Nada foi alterado.'); return; }
+    toast('Laudo #' + (i + 1) + ': ' + formatMinSec(old) + ' → ' + formatMinSec(laps[i].lapMs) + '. O tempo total da sessão acompanha.', 'Desfazer', function(){ revertChange(ch, 'Correção desfeita.'); });
+  });
+  // corrige o tempo de um laudo já registrado (na sessão e no histórico). A diferença entra (ou sai) do
+  // relógio da sessão; o laudo em andamento e os outros laudos continuam com o tempo que tinham.
+  function setLapTime(i, ms){
+    const lap = laps[i];
+    if (!lap || !isTimed(lap)) return null;
+    ms = Math.round(ms);
+    const d = ms - (lap.lapMs || 0);
+    if (!d) return null;
+    const pre = stateRaw();
+    const pendingSnap = pendingHistory.map(copyEntry);
+    loadHistory();
+    checkClockJump();
+    const loc = locateEntry(lap);
+    const removedCopies = [], addedCopies = [];
+    if (loc){
+      removedCopies.push(copyEntry(loc.obj));
+      loc.obj.lapMs = ms;
+      touchEntry(loc.obj);
+      addedCopies.push(copyEntry(loc.obj));
+    }
+    const total = totalElapsed();
+    accumulated = Math.max(0, total + d);
+    if (running) startTimestamp = Date.now();
+    lastLapTotal = Math.max(0, lastLapTotal + d);
+    lap.lapMs = ms;
+    touchEntry(lap);
+    for (let j = i; j < laps.length; j++) laps[j].totalMs = Math.max(0, (Number(laps[j].totalMs) || 0) + d);
+    const remSnap = storeGet(REMOVED_KEY);
+    updateRemoved(removedCopies.map(entryKey), addedCopies.map(entryKey)); // antes do histórico: se o app fechar no meio, não volta sozinho
+    if (!saveHistory()){ rollbackTo(pre, pendingSnap, remSnap); return null; }
+    saveState();
+    renderStats();
+    render();
+    return { pre: pre, post: storeGet(STORAGE_KEY), removed: removedCopies, added: addedCopies };
+  }
   function editTarget(){
     if (isStale()) syncFromStorage();
     const i = editIndex;
@@ -3671,6 +3961,7 @@
       (fresh ? '<b class="warn">' + nOf(fresh, 'laudo novo', 'laudos novos') + '</b> desde então.' : 'Todos os laudos estão nele ✓');
     backupStatus.innerHTML = html;
     backupStatus.classList.toggle('due', !!all.length && (!info || fresh > 0));
+    $('storageLine').innerHTML = storageLine();
   }
 
   function buildBackupPayload(){
@@ -3853,6 +4144,7 @@
     if (Array.isArray(data.prefs.values)) prefs.values = sanitizeValues(data.prefs.values);
     prefs.goalRate = validGoal(data.prefs.goalRate, 100);
     prefs.goalDay = validGoal(data.prefs.goalDay, 2000);
+    prefs.goalMin = sanitizeGoalMin(data.prefs.goalMin);
     if (isSelectable(data.prefs.place)) prefs.place = data.prefs.place;
     prefs.placeVals = sanitizePlaceVals(data.prefs.placeVals);
     savePrefs();
@@ -4449,7 +4741,11 @@
       try{ sessionStorage.removeItem('laudosAppsTroca'); } catch(e){}
       appLeaving = true;
       keys.forEach(function(k){ try{ localStorage.removeItem(k); } catch(e){} });
-      location.reload();
+      // as cópias automáticas (IndexedDB) também saem deste aparelho
+      let done = false;
+      const go = function(){ if (!done){ done = true; location.reload(); } };
+      try{ const r = indexedDB.deleteDatabase(IDB_NAME); r.onsuccess = r.onerror = r.onblocked = go; } catch(e){ go(); }
+      setTimeout(go, 2500);
     }).catch(function(){
       btn.disabled = false; btn.textContent = 'Sair deste aparelho';
       syncError.textContent = 'Não consegui confirmar que está tudo na planilha. Nada foi apagado. Confira a internet e tente de novo.';
@@ -4592,8 +4888,36 @@
     goalRateInput.value = prefs.goalRate ? fmtGoal(prefs.goalRate) : '';
     goalDayInput.value = prefs.goalDay ? fmtGoal(prefs.goalDay) : '';
     goalsError.textContent = '';
+    renderGoalMin();
     renderGoalHints();
     settingsModal.classList.add('open');
+  });
+  // metas por laudo dos outros lugares: o campo mostra a meta; vazio, mostra a sua média (ou --)
+  function renderGoalMin(){
+    const rec = recentClassAvg();
+    Array.prototype.forEach.call($('goalMinGrid').querySelectorAll('input[data-cls]'), function(inp){
+      const c = inp.dataset.cls, g = prefs.goalMin && prefs.goalMin[c];
+      inp.value = g ? formatMinSec(g) : '';
+      inp.placeholder = rec[c] ? 'média ' + formatMinSec(rec[c].ms) : '--';
+    });
+  }
+  function applyGoalMin(inp){
+    const c = inp.dataset.cls, raw = inp.value.trim();
+    goalsError.textContent = '';
+    if (!raw){ delete prefs.goalMin[c]; }
+    else {
+      const ms = parseDurationInput(raw);
+      if (!Number.isFinite(ms) || ms < 30000 || ms > 2 * 3600000){ goalsError.textContent = c.replace('|', ' ').toUpperCase().replace('EDEN', 'Eden') + ': digite os minutos por laudo (ex.: 15 ou 12:30), entre 0,5 e 120.'; return; }
+      prefs.goalMin[c] = Math.round(ms / 1000) * 1000;
+    }
+    savePrefs();
+    renderGoalMin();
+    renderStats();
+    render();
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('#goalMinGrid input[data-cls]'), function(inp){
+    inp.addEventListener('change', function(){ applyGoalMin(inp); });
+    inp.addEventListener('keydown', function(e){ if (e.key === 'Enter'){ e.preventDefault(); inp.blur(); } });
   });
   function renderGoalHints(){
     const r = recentRate();
@@ -4601,7 +4925,7 @@
     goalRateSuggest.hidden = !(r > 0) || prefs.goalRate === r1;
     goalRateSuggest.textContent = 'Usar ' + fmtRateRef(r);
     if (prefs.goalRate) goalRateHint.textContent = 'Alvo de ' + formatMinSec(3600000 / prefs.goalRate) + ' por ponto (um laudo de 1,0). A barra do laudo atual, a diferença de cada laudo na lista e a cor de Pontos/h usam essa meta.';
-    else if (r > 0) goalRateHint.textContent = 'Sem meta, o app compara com a sua média dos últimos 7 dias: ' + fmtRateRef(r) + ' pts/h (' + formatMinSec(3600000 / r) + ' por ponto).';
+    else if (r > 0) goalRateHint.textContent = 'Sem meta, o app compara com a sua média dos últimos 7 dias na D’Or: ' + fmtRateRef(r) + ' pts/h (' + formatMinSec(3600000 / r) + ' por ponto).';
     else goalRateHint.textContent = 'Sem meta e sem dias anteriores no histórico, o app compara com a média da própria sessão.';
   }
   function parseGoalInput(input, max, label){
@@ -4942,7 +5266,7 @@
   updateClock();
   setInterval(updateClock, 1000);
   syncFromStorage();
-  maybeAutoCopy();
+  loadCopies().then(function(){ maybeAutoCopy(); if (backupModal.classList.contains('open')) renderSafetyList(); });
   updateFreshBanner();
   renderSyncStatus();
   if (syncOn()) scheduleSync(2000);
